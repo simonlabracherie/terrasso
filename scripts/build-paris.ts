@@ -1,11 +1,12 @@
 /**
- * Serveur nocturne : précalcule tout Paris pour que l'app démarre instantanément.
+ * Précalcul hebdomadaire de Paris, valable pour n'importe quel jour de l'année.
  *
- *   npm run data:paris                      → public/data/paris/
- *   npm run data:paris -- --days 3 --out dist/data/paris
+ *   npm run data:paris                      → public/data/paris/venues.json
+ *   npm run data:paris -- --out dist/data/paris --bbox sud,ouest,nord,est
  *
  * Étapes : établissements (Overpass, une seule requête) → terrasses autorisées (Ville de Paris)
- * → rattachement → bâtiments IGN BD TOPO autour des terrasses → journées de soleil (N jours).
+ * → rattachement → bâtiments IGN BD TOPO autour des terrasses → profil d'horizon de chaque terrasse.
+ * Le soleil, qui dépend de la date, est ensuite calculé dans le navigateur à partir des profils.
  */
 process.env.TZ = "Europe/Paris";
 
@@ -14,28 +15,23 @@ import { join } from "node:path";
 import { fetchVenues, expandBBox, type BBox } from "../src/lib/overpass";
 import { PARIS_BOUNDS, fetchParisTerraces, matchTerraces } from "../src/lib/parisTerraces";
 import { fetchBdTopo } from "../src/lib/bdtopo";
-import { ShadowEngine, computeTimeline } from "../src/lib/sun";
+import { ShadowEngine } from "../src/lib/sun";
+import { HORIZON, binAzimuths, quantize } from "../src/lib/horizon";
 import { normalizeName, distanceM } from "../src/lib/geo";
-import {
-  DATASET_VERSION,
-  encodeTimeline,
-  localDay,
-  type DatasetVenue,
-  type SunFile,
-  type VenuesFile,
-} from "../src/lib/dataset";
+import { DATASET_VERSION, bytesToBase64, type DatasetVenue, type VenuesFile } from "../src/lib/dataset";
 import type { Building, Terrace, Venue } from "../src/lib/types";
 
 const args = new Map<string, string>();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i].replace(/^--/, ""), process.argv[i + 1]);
 const OUT = args.get("out") ?? "public/data/paris";
-const DAYS = Number(args.get("days") ?? 3);
 const BOUNDS: BBox = args.get("bbox")
   ? (([s, w, n, e]) => ({ south: s, west: w, north: n, east: e }))(args.get("bbox")!.split(",").map(Number))
   : PARIS_BOUNDS;
 const DEFAULT_HEIGHT = 18;
 const CELL = 0.01;
 const CONCURRENCY = 4;
+const EYE = 1.2;
+const MAX_DIST = 400;
 const UA = { "User-Agent": "terrasso-nightly/1.0 (https://github.com/)" };
 
 const t0 = Date.now();
@@ -101,7 +97,7 @@ function venuesFromOrphans(orphans: Terrace[]): Map<string, { v: Venue; ts: Terr
 }
 
 async function main() {
-  log(`zone ${JSON.stringify(BOUNDS)}, ${DAYS} jour(s), sortie ${OUT}`);
+  log(`zone ${JSON.stringify(BOUNDS)}, sortie ${OUT}`);
 
   // 1. Établissements OSM (une requête, avec horaires, cuisine, site, outdoor_seating)
   const osm = await retry("Overpass", () => fetchVenues(BOUNDS, undefined, { timeoutSec: 180, headers: UA }));
@@ -142,48 +138,36 @@ async function main() {
   const measured = [...buildings.values()].filter((b) => b.heightSource === "bdtopo").length;
   log(`${buildings.size} bâtiments, dont ${((100 * measured) / Math.max(1, buildings.size)).toFixed(1)} % avec hauteur mesurée`);
 
-  // 5. Moteur d'ombres unique, rectangles de terrasses, journées de soleil
+  // 5. Rectangles de terrasses et profils d'horizon (indépendants de la date)
   const center = { lat: (BOUNDS.south + BOUNDS.north) / 2, lng: (BOUNDS.west + BOUNDS.east) / 2 };
-  const engine = new ShadowEngine([...buildings.values()], center);
+  const engine = new ShadowEngine([...buildings.values()], center, { eyeHeight: EYE, maxDistance: MAX_DIST });
+  const azs = binAzimuths(HORIZON);
   const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
-  const samplesById = new Map<string, [number, number][]>();
-  const dataset: DatasetVenue[] = entries.map(({ v, ts }) => {
+  const start = Date.now();
+  let points = 0;
+  const dataset: DatasetVenue[] = entries.map(({ v, ts }, idx) => {
     const samples: [number, number][] = [];
-    const out: DatasetVenue = {
-      ...v,
-      lat: r6(v.lat),
-      lng: r6(v.lng),
-      terraces: ts.map((t) => {
-        const { id: _id, lat: _la, lng: _ln, ...rest } = t;
-        const shape = engine.terraceShape(t.lat, t.lng, t.length, t.width);
-        if (!t.closed) samples.push(...shape.samples);
-        return { ...rest, ring: shape.ring.map(([a, b]) => [r6(a), r6(b)] as [number, number]) };
-      }),
-    };
-    samplesById.set(v.id, samples.length ? samples.slice(0, 9) : [[v.lat, v.lng]]);
-    return out;
+    const terraces = ts.map((t) => {
+      const { id: _id, lat: _la, lng: _ln, ...rest } = t;
+      const shape = engine.terraceShape(t.lat, t.lng, t.length, t.width);
+      if (!t.closed) samples.push(...shape.samples);
+      return { ...rest, ring: shape.ring.map(([a, b]) => [r6(a), r6(b)] as [number, number]) };
+    });
+    // Même ordre de points que l'app (samplesFromRing sur les terrasses ouvertes, 9 au plus).
+    const pts = samples.length ? samples.slice(0, 9) : [[v.lat, v.lng] as [number, number]];
+    const bytes = new Uint8Array(pts.length * HORIZON.bins);
+    pts.forEach(([la, ln], k) => engine.horizonProfile(la, ln, azs).forEach((deg, i) => (bytes[k * HORIZON.bins + i] = quantize(deg))));
+    points += pts.length;
+    if ((idx + 1) % 2000 === 0) log(`horizons : ${idx + 1}/${entries.length} lieux`);
+    return { ...v, lat: r6(v.lat), lng: r6(v.lng), terraces, hz: bytesToBase64(bytes) };
   });
-
-  await mkdir(OUT, { recursive: true });
-  const days: string[] = [];
-  for (let d = 0; d < DAYS; d++) {
-    const day = new Date();
-    day.setDate(day.getDate() + d);
-    day.setHours(12, 0, 0, 0);
-    const key = localDay(day);
-    const file: SunFile = { version: DATASET_VERSION, day: key, stepMin: 10, venues: {} };
-    const start = Date.now();
-    for (const v of dataset) file.venues[v.id] = encodeTimeline(computeTimeline(engine, samplesById.get(v.id)!, day));
-    await writeFile(join(OUT, `sun-${key}.json`), JSON.stringify(file));
-    days.push(key);
-    log(`soleil du ${key} : ${dataset.length} lieux en ${((Date.now() - start) / 1000).toFixed(1)} s`);
-  }
+  log(`${points} profils d'horizon en ${((Date.now() - start) / 1000).toFixed(1)} s`);
 
   const venuesFile: VenuesFile = {
     version: DATASET_VERSION,
     generatedAt: new Date().toISOString(),
     bounds: BOUNDS,
-    days,
+    horizon: { ...HORIZON, eyeHeight: EYE, maxDistance: MAX_DIST },
     stats: {
       osmVenues: osm.length,
       terraces: terraces.length,
@@ -191,11 +175,13 @@ async function main() {
       created: orphans.size,
       buildings: buildings.size,
       measuredHeights: measured,
+      horizonPoints: points,
     },
     venues: dataset,
   };
+  await mkdir(OUT, { recursive: true });
   await writeFile(join(OUT, "venues.json"), JSON.stringify(venuesFile));
-  log(`terminé : ${OUT}/venues.json + ${days.length} fichier(s) de soleil`);
+  log(`terminé : ${OUT}/venues.json`);
 }
 
 main().catch((e) => {

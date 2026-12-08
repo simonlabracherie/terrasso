@@ -1,16 +1,17 @@
 import type { Terrace, Venue } from "./types";
-import type { Timeline } from "./sun";
+
+import type { HorizonSpec } from "./horizon";
 
 /**
- * Format des données précalculées par le serveur nocturne (scripts/build-paris.ts).
+ * Format des données précalculées par le serveur (scripts/build-paris.ts), valable pour n'importe quel jour :
  *
- *   data/paris/venues.json        lieux avec terrasse, infos OSM complètes, rectangles de terrasses
- *   data/paris/sun-AAAA-MM-JJ.json journée de soleil de chaque lieu, un octet par pas de 10 min
+ *   data/paris/venues.json  lieux avec terrasse, infos OSM, rectangles de terrasses et profils d'horizon
  *
- * Octet = état (bits 0-1 : 0 nuit, 1 ombre, 2 soleil) | part de terrasse au soleil × 63 (bits 2-7).
+ * Profil d'horizon (champ hz) : pour chaque point de terrasse, HORIZON.bins octets = angle d'obstruction × 2
+ * par direction ; les points se suivent (k × bins octets, base64). Le soleil se calcule dans le navigateur.
  */
 
-export const DATASET_VERSION = 1;
+export const DATASET_VERSION = 2;
 
 export interface DatasetTerrace extends Omit<Terrace, "id" | "lat" | "lng"> {
   ring: [number, number][]; // 4 coins [lat, lng]
@@ -18,23 +19,16 @@ export interface DatasetTerrace extends Omit<Terrace, "id" | "lat" | "lng"> {
 
 export interface DatasetVenue extends Venue {
   terraces: DatasetTerrace[];
+  hz: string;
 }
 
 export interface VenuesFile {
   version: number;
   generatedAt: string;
   bounds: { south: number; west: number; north: number; east: number };
-  days: string[]; // jours précalculés (AAAA-MM-JJ, heure de Paris)
+  horizon: HorizonSpec & { eyeHeight: number; maxDistance: number };
   stats: Record<string, number>;
   venues: DatasetVenue[];
-}
-
-export interface SunFile {
-  version: number;
-  day: string;
-  stepMin: number;
-  /** id → [t0 en ms, octets en base64] */
-  venues: Record<string, [number, string]>;
 }
 
 /* ---------- encodage des journées ---------- */
@@ -54,22 +48,8 @@ function fromBase64(b64: string): Uint8Array {
   return out;
 }
 
-export function encodeTimeline(tl: Timeline): [number, string] {
-  const bytes = new Uint8Array(tl.states.length);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = (tl.states[i] & 3) | (Math.round(tl.shares[i] * 63) << 2);
-  return [tl.t0, toBase64(bytes)];
-}
-
-export function decodeTimeline([t0, b64]: [number, string], stepMin: number): Timeline {
-  const bytes = fromBase64(b64);
-  const states = new Uint8Array(bytes.length);
-  const shares = new Float32Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    states[i] = bytes[i] & 3;
-    shares[i] = (bytes[i] >> 2) / 63;
-  }
-  return { t0, stepMs: stepMin * 60_000, states, shares };
-}
+export const bytesToBase64 = toBase64;
+export const base64ToBytes = fromBase64;
 
 /** Points d'échantillonnage le long de l'axe d'une terrasse, à partir de son rectangle (cf. ShadowEngine.terraceShape). */
 export function samplesFromRing(ring: [number, number][]): [number, number][] {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { decodeTimeline, encodeTimeline, samplesFromRing } from "../src/lib/dataset";
-import { ShadowEngine, computeTimeline } from "../src/lib/sun";
+import { base64ToBytes, bytesToBase64, samplesFromRing } from "../src/lib/dataset";
+import { ShadowEngine } from "../src/lib/sun";
+import { HORIZON, binAzimuths, quantize, sunSteps, timelineFromHorizon } from "../src/lib/horizon";
 import { unproject } from "../src/lib/geo";
 import type { Building } from "../src/lib/types";
 
@@ -26,13 +27,17 @@ describe("format du serveur nocturne", () => {
     });
   });
 
-  it("encodage d'une journée sans perte d'état, part de soleil à 1/63 près", () => {
-    const day = new Date(2026, 5, 21, 12);
-    const t = computeTimeline(e, shape.samples, day);
-    const back = decodeTimeline(encodeTimeline(t), 10);
-    expect(back.t0).toBe(t.t0);
-    expect([...back.states]).toEqual([...t.states]);
-    back.shares.forEach((x, i) => expect(Math.abs(x - t.shares[i])).toBeLessThan(1 / 63));
-    expect(new Set(back.states).size).toBeGreaterThan(1); // la journée alterne ombre et soleil
+  it("profil publié (base64) → journée identique au profil d'origine, n'importe quel jour", () => {
+    const bytes = new Uint8Array(3 * HORIZON.bins);
+    shape.samples.forEach(([la, ln], k) =>
+      e.horizonProfile(la, ln, binAzimuths()).forEach((d, i) => (bytes[k * HORIZON.bins + i] = quantize(d))),
+    );
+    const back = base64ToBytes(bytesToBase64(bytes));
+    expect([...back]).toEqual([...bytes]);
+    for (const day of [new Date(2026, 5, 21, 12), new Date(2027, 2, 3, 12)]) {
+      const steps = sunSteps(day, O.lat, O.lng);
+      const tl = timelineFromHorizon(back, steps);
+      expect(new Set(tl.states).size).toBeGreaterThan(1); // alterne ombre et soleil
+    }
   });
 });

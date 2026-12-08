@@ -1,10 +1,11 @@
-# Serveur nocturne : précalcule Paris (lieux, terrasses, hauteurs IGN, soleil sur 3 jours),
-# construit l'app et publie le tout sur GitHub Pages. Gratuit pour un dépôt public.
-name: Données de nuit et publication
+# Précalcul hebdomadaire de Paris (lieux, terrasses, hauteurs IGN, profils d'horizon), valable pour
+# n'importe quel jour : le soleil est calculé dans le navigateur. Construit l'app et publie le tout
+# sur GitHub Pages. Gratuit pour un dépôt public.
+name: Données de la semaine et publication
 
 on:
   schedule:
-    - cron: "37 1 * * *" # 1h37 UTC, soit 2h37 à Paris en hiver (3h37 en été)
+    - cron: "37 1 * * 1" # lundi 1h37 UTC (2h37 à Paris en hiver)
   workflow_dispatch: # bouton « Run workflow » pour lancer à la main
   push:
     branches: [main]
@@ -45,7 +46,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
       - name: Précalculer Paris
-        run: npm run data:paris -- --out dist/data/paris --days 3
+        run: npm run data:paris -- --out dist/data/paris
 
       - uses: actions/upload-pages-artifact@v3
         with:

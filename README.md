@@ -16,11 +16,12 @@ npm run build      # typecheck + bundle de prod dans dist/
 Aucune clé n'est nécessaire pour la carte, les établissements, le soleil, la météo et les hauteurs IGN. Le partage des prix demande un projet Supabase gratuit : voir `docs/BACKEND.md`. Une clé Google Maps est
 optionnelle (notes Google), à saisir dans « Listes et réglages ».
 
-## Serveur nocturne
+## Données précalculées
 
-`npm run data:paris` précalcule tout Paris (lieux, terrasses, hauteurs IGN, soleil sur 3 jours) dans
-`public/data/paris/`. En production, `.github/workflows/nightly.yml` le fait chaque nuit et publie l'app sur
-GitHub Pages : voir `docs/NIGHTLY.md`. Sans ces fichiers, l'app calcule tout dans le navigateur.
+`npm run data:paris` précalcule tout Paris (lieux, terrasses, hauteurs IGN, profils d'horizon de chaque
+terrasse) dans `public/data/paris/venues.json`, valable pour n'importe quel jour. En production,
+`.github/workflows/data.yml` le refait chaque semaine et publie l'app sur GitHub Pages : voir
+`docs/DONNEES.md`. Sans ce fichier, l'app calcule tout dans le navigateur.
 
 ## Ce que fait le MVP
 
@@ -29,7 +30,7 @@ GitHub Pages : voir `docs/NIGHTLY.md`. Sans ces fichiers, l'app calcule tout dan
 | Établissements (bar, pub, café, restaurant, biergarten, rapide) | Couche `poi` des tuiles OpenFreeMap (données OSM), sans requête dédiée | `src/components/MapView.tsx` |
 | Carte 2D vectorielle, emprises des bâtiments, ombres portées | MapLibre GL + tuiles OpenFreeMap (sans clé) | `src/components/MapView.tsx` |
 | Seuls les lieux avec terrasse (à Paris : autorisation de la Ville ; ailleurs : tous, faute de données) | — | `hasTerrace` dans `src/App.tsx` |
-| Journée de soleil précalculée par lieu (pas de 10 min, en tâche de fond) : curseur horaire instantané | — | `computeTimeline`, `infoFromTimeline` dans `src/lib/sun.ts` |
+| Profils d'horizon par terrasse (serveur) → soleil de n'importe quel jour en 0,05 ms par lieu ; repli : journée calculée en tâche de fond | — | `src/lib/horizon.ts`, `src/lib/sun.ts` |
 | Ombres des bâtiments, « au soleil encore X min » | suncalc + bâtiments lus dans les tuiles vectorielles (`render_height`) | `src/lib/sun.ts` |
 | Ensoleillement réel = exposition (ombres) × météo : soleil, éclaircies, exposé sous ciel couvert, ombre, nuit | durée d'ensoleillement horaire Open-Meteo (s/h avec DNI > 120 W/m²) + DNI mesuré en direct | `src/lib/exposure.ts` |
 | Météo en direct (temp., ressenti, nuages, vent, pluie) + prévisions horaires cliquables | Open-Meteo, rafraîchie toutes les 10 min | `src/lib/weather.ts`, `src/components/WeatherStrip.tsx` |

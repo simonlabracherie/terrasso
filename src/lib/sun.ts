@@ -97,6 +97,43 @@ export class ShadowEngine {
     return "sun";
   }
 
+  /**
+   * Profil d'horizon d'un point : pour chaque direction, l'angle sous lequel un bâtiment masque le ciel.
+   * Cohérent avec stateAt : stateAt(…) = "shade" ⇔ hauteur du soleil < horizon dans sa direction.
+   */
+  horizonProfile(lat: number, lng: number, azimuthsDeg: number[]): Float32Array {
+    const o = project(lat, lng, this.lat0, this.lng0);
+    const R = this.opts.maxDistance;
+    const near = this.grid.query(o.y - R, o.x - R, o.y + R, o.x + R);
+    const local: { pts: XY[]; h: number }[] = [];
+    for (const pb of near) {
+      const h = pb.b.height - this.opts.eyeHeight;
+      if (h <= 0) continue;
+      const pts = pb.pts.map((p) => ({ x: p.x - o.x, y: p.y - o.y }));
+      if (pointInPolygon({ x: 0, y: 0 }, pts)) continue; // son propre bâtiment
+      local.push({ pts, h });
+    }
+    const out = new Float32Array(azimuthsDeg.length);
+    azimuthsDeg.forEach((az, k) => {
+      const r = (az * Math.PI) / 180;
+      const d: XY = { x: Math.sin(r), y: Math.cos(r) };
+      let best = 0;
+      for (const { pts, h } of local) {
+        let tmin = Infinity;
+        for (let i = 0; i < pts.length; i++) {
+          const t = raySegment(d, pts[i], pts[(i + 1) % pts.length]);
+          if (t !== null && t < tmin) tmin = t;
+        }
+        if (tmin <= R) {
+          const ang = (Math.atan(h / Math.max(tmin, 0.5)) * 180) / Math.PI;
+          if (ang > best) best = ang;
+        }
+      }
+      out[k] = best;
+    });
+    return out;
+  }
+
   /** État courant + minutes avant changement, par pas de `stepMin` sur `horizonMin`. */
   info(lat: number, lng: number, date: Date, horizonMin = 360, stepMin = 10): SunInfo {
     const state = this.stateAt(lat, lng, date);
