@@ -58,7 +58,7 @@ describe("géométrie de terrasse", () => {
     const ys = pts.map((p) => p.y);
     expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(10, 0); // longueur le long de la façade
     expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(2, 0);
-    expect(sh.samples).toHaveLength(6);
+    expect(sh.samples).toHaveLength(3);
   });
 
   it("part au soleil : terrasse côté sud d'un immeuble, au soleil à midi en juin", () => {

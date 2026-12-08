@@ -21,7 +21,9 @@ optionnelle (notes Google), à saisir dans « Listes et réglages ».
 | Fonction | Source | Où dans le code |
 |---|---|---|
 | Établissements (bar, pub, café, restaurant, biergarten, rapide) | Couche `poi` des tuiles OpenFreeMap (données OSM), sans requête dédiée | `src/components/MapView.tsx` |
-| Carte 3D, bâtiments en relief éclairés selon le soleil | MapLibre GL + tuiles OpenFreeMap (sans clé) | `src/components/MapView.tsx` |
+| Carte 2D vectorielle, emprises des bâtiments, ombres portées | MapLibre GL + tuiles OpenFreeMap (sans clé) | `src/components/MapView.tsx` |
+| Seuls les lieux avec terrasse (à Paris : autorisation de la Ville ; ailleurs : tous, faute de données) | — | `hasTerrace` dans `src/App.tsx` |
+| Journée de soleil précalculée par lieu (pas de 10 min, en tâche de fond) : curseur horaire instantané | — | `computeTimeline`, `infoFromTimeline` dans `src/lib/sun.ts` |
 | Ombres des bâtiments, « au soleil encore X min » | suncalc + bâtiments lus dans les tuiles vectorielles (`render_height`) | `src/lib/sun.ts` |
 | Météo en direct (temp., ressenti, nuages, vent, pluie) + prévisions horaires cliquables | Open-Meteo, rafraîchie toutes les 10 min | `src/lib/weather.ts`, `src/components/WeatherStrip.tsx` |
 | Curseur heure / date pour planifier | local | `src/App.tsx` |

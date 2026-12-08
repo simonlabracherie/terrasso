@@ -3,7 +3,6 @@ import maplibregl, { GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Building, Kind, SavedListItem, SunInfo, Venue } from "../lib/types";
 import type { BBox } from "../lib/overpass";
-import { sunPosition } from "../lib/sun";
 
 export interface MapMove {
   bbox: BBox;
@@ -22,15 +21,12 @@ interface Props {
   externalPins: SavedListItem[];
   cloudy: boolean;
   time: Date;
-  pitch3d: boolean;
   defaultHeight: number;
   flyTo: { lat: number; lng: number; zoom?: number; nonce: number } | null;
   onSelect: (id: string) => void;
   onMove: (m: MapMove) => void;
   onBuildings: (b: Building[]) => void;
   onVenues: (v: Venue[]) => void;
-  bdBuildings: Building[];
-  useBd: boolean;
 }
 
 /** Style vectoriel gratuit, sans clé : OpenFreeMap (schéma OpenMapTiles, couche "building" avec render_height). */
@@ -58,16 +54,7 @@ export function poiId(name: string, lat: number, lng: number) {
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
-function heightExpr(defaultHeight: number): any {
-  return [
-    "case",
-    ["any", ["!", ["has", "render_height"]], ["==", ["get", "render_height"], OMT_DEFAULT_HEIGHT]],
-    defaultHeight,
-    ["get", "render_height"],
-  ];
-}
-
-/** Bbox de chargement : en vue inclinée, getBounds() remonte jusqu'à l'horizon, on la borne autour du centre. */
+/** Bbox de chargement, bornée autour du centre. */
 function loadBBox(m: maplibregl.Map): BBox {
   const b = m.getBounds();
   const c = m.getCenter();
@@ -98,12 +85,14 @@ export default function MapView(p: Props) {
       style: STYLE_URL,
       center: [2.3522, 48.8566],
       zoom: 16,
-      pitch: 55,
-      bearing: -20,
-      maxPitch: 75,
+      pitch: 0,
+      maxPitch: 0,
+      dragRotate: false,
+      pitchWithRotate: false,
       attributionControl: { compact: true },
     });
-    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    m.touchZoomRotate.disableRotation();
     map.current = m;
 
     const emit = () => {
@@ -183,39 +172,19 @@ export default function MapView(p: Props) {
         firstSymbol,
       );
       if (vectorSource.current) {
+        // Empreintes au sol (2D). Indispensable aussi pour que les tuiles décodent la couche « building ».
         m.addLayer(
           {
-            id: "buildings-3d",
-            type: "fill-extrusion",
+            id: "buildings-flat",
+            type: "fill",
             source: vectorSource.current,
             "source-layer": "building",
             minzoom: 14,
-            paint: {
-              "fill-extrusion-color": "#e9e3d6",
-              "fill-extrusion-height": heightExpr(cb.current.defaultHeight),
-              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-              "fill-extrusion-opacity": 0.85,
-            },
+            paint: { "fill-color": "#e4ddce", "fill-outline-color": "#d2c9b6", "fill-opacity": 0.9 },
           },
-          firstSymbol,
+          "shadows",
         );
       }
-      m.addSource("bd", { type: "geojson", data: EMPTY });
-      m.addLayer(
-        {
-          id: "bd-3d",
-          type: "fill-extrusion",
-          source: "bd",
-          layout: { visibility: "none" },
-          paint: {
-            "fill-extrusion-color": "#e6dfd0",
-            "fill-extrusion-height": ["get", "h"],
-            "fill-extrusion-base": 0,
-            "fill-extrusion-opacity": 0.85,
-          },
-        },
-        firstSymbol,
-      );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
       m.addLayer({
         id: "terraces",
@@ -293,36 +262,9 @@ export default function MapView(p: Props) {
     };
   }, []);
 
-  /* Lumière des bâtiments 3D alignée sur le soleil */
   useEffect(() => {
-    const m = map.current;
-    if (!m) return;
-    const apply = () => {
-      const c = m.getCenter();
-      const { altitude, bearing } = sunPosition(p.time, c.lat, c.lng);
-      const alt = (altitude * 180) / Math.PI;
-      const day = alt > 0;
-      m.setLight({
-        anchor: "map",
-        position: [1.5, ((bearing * 180) / Math.PI + 360) % 360, day ? Math.min(89, 90 - alt) : 80],
-        color: day ? "#fff4dc" : "#8a9bc4",
-        intensity: day ? 0.55 : 0.25,
-      });
-    };
-    if (ready.current) apply();
-  }, [p.time, isReady]);
-
-  useEffect(() => {
-    const m = map.current;
-    if (m && ready.current && m.getLayer("buildings-3d")) {
-      m.setPaintProperty("buildings-3d", "fill-extrusion-height", heightExpr(p.defaultHeight));
-      lastSig.current = "";
-    }
+    lastSig.current = ""; // relire les bâtiments avec la nouvelle hauteur par défaut
   }, [p.defaultHeight]);
-
-  useEffect(() => {
-    map.current?.easeTo({ pitch: p.pitch3d ? 55 : 0, duration: 600 });
-  }, [p.pitch3d]);
 
   useEffect(() => {
     if (p.flyTo && map.current) map.current.flyTo({ center: [p.flyTo.lng, p.flyTo.lat], zoom: p.flyTo.zoom ?? Math.max(map.current.getZoom(), 16.5) });
@@ -340,21 +282,6 @@ export default function MapView(p: Props) {
       })),
     });
   }, [p.shadows, isReady]);
-
-  useEffect(() => {
-    const m = map.current;
-    if (!m || !ready.current || !m.getLayer("bd-3d")) return;
-    (m.getSource("bd") as GeoJSONSource | undefined)?.setData({
-      type: "FeatureCollection",
-      features: p.bdBuildings.map((b) => ({
-        type: "Feature",
-        properties: { h: b.height },
-        geometry: { type: "Polygon", coordinates: [[...b.ring.map(([la, ln]) => [ln, la]), [b.ring[0][1], b.ring[0][0]]]] },
-      })),
-    });
-    m.setLayoutProperty("bd-3d", "visibility", p.useBd ? "visible" : "none");
-    if (m.getLayer("buildings-3d")) m.setLayoutProperty("buildings-3d", "visibility", p.useBd ? "none" : "visible");
-  }, [p.bdBuildings, p.useBd, isReady]);
 
   useEffect(() => {
     if (!ready.current) return;

@@ -86,3 +86,32 @@ describe("parseHeight", () => {
     expect(parseHeight({}, 15)).toEqual({ height: 15, source: "default" });
   });
 });
+
+import { computeTimeline, infoFromTimeline } from "../src/lib/sun";
+
+describe("journée précalculée", () => {
+  it("donne le même état que le calcul direct, à 10 min près", () => {
+    const e = new ShadowEngine([rect("a", -20, -45, 20, -30, 20)], O);
+    const day = new Date(Date.UTC(2026, 11, 8, 11, 0));
+    const tl = computeTimeline(e, [[O.lat, O.lng]], day);
+    let agree = 0;
+    let total = 0;
+    for (let m = 8 * 60 + 40; m < 16 * 60 + 50; m += 7) {
+      const t = new Date(Date.UTC(2026, 11, 8, 0, m - 60)); // heure de Paris = UTC + 1
+      const a = infoFromTimeline(tl, t).state;
+      const b = e.stateAt(O.lat, O.lng, t);
+      total++;
+      if (a === b) agree++;
+    }
+    expect(agree / total).toBeGreaterThan(0.9);
+    expect(infoFromTimeline(tl, new Date(Date.UTC(2026, 11, 8, 2, 0))).state).toBe("night");
+  });
+
+  it("lecture instantanée : 400 lieux × 100 lectures < 50 ms", () => {
+    const e = new ShadowEngine([rect("a", -20, -45, 20, -30, 20)], O);
+    const tl = computeTimeline(e, [[O.lat, O.lng]], new Date(Date.UTC(2026, 5, 21, 11, 0)));
+    const t0 = performance.now();
+    for (let k = 0; k < 40_000; k++) infoFromTimeline(tl, new Date(tl.t0 + (k % 90) * 600_000));
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
+});

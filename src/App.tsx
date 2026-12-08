@@ -5,11 +5,11 @@ import VenueDetail from "./components/VenueDetail";
 import ListsPanel from "./components/ListsPanel";
 import { fmtDuration, fmtPrice, sunLabel } from "./components/format";
 import { BBox, KIND_LABEL, expandBBox } from "./lib/overpass";
-import { ShadowEngine, sunTimes } from "./lib/sun";
+import { ShadowEngine, Timeline, computeTimeline, infoFromTimeline, sunTimes } from "./lib/sun";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
 import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
-import { fetchParisTerraces, matchTerraces } from "./lib/parisTerraces";
+import { PARIS_BOUNDS, fetchParisTerraces, matchTerraces } from "./lib/parisTerraces";
 import { fetchBdTopo, inFrance } from "./lib/bdtopo";
 import type { Observation } from "./lib/validation";
 import {
@@ -86,14 +86,13 @@ export default function App() {
 
   const [weather, setWeather] = useState<Weather | null>(null);
   const weatherCenter = useRef<{ lat: number; lng: number } | null>(null);
-  const [pitch3d, setPitch3d] = useState(true);
 
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<SortKey>("sun");
   const [kinds, setKinds] = useState<Set<Kind>>(new Set(ALL_KINDS));
   const [onlySun, setOnlySun] = useState(false);
   const [onlyFav, setOnlyFav] = useState(false);
-  const [onlyTerrace, setOnlyTerrace] = useState(false);
+  const onlyTerrace = false; // le tri par terrasse est désormais appliqué à la source (hasTerrace)
   const [maxPrice, setMaxPrice] = useState<string>("");
   const [activeListId, setActiveListId] = useState<string | null>(null);
   const [showShadows, setShowShadows] = useState(true);
@@ -281,29 +280,29 @@ export default function App() {
   );
 
   /* ---------- Moteur d'ombres ---------- */
-  /** Bâtiments du moteur : BD TOPO là où elle est chargée, tuiles ailleurs. */
-  const engineBuildings = useMemo(() => {
-    const out: Building[] = [...bdBuildings.values()];
-    for (const b of buildings.values()) if (!bdCells.current.has(bdCellOf(b.ring[0][0], b.ring[0][1]))) out.push(b);
-    return out;
+  // Les bâtiments arrivent par vagues (tuiles, cellules IGN) : on regroupe les mises à jour pour ne
+  // reconstruire le moteur (et recalculer les journées) qu'une fois la vague terminée.
+  const [engineInput, setEngineInput] = useState<Building[]>([]);
+  useEffect(() => {
+    const id = setTimeout(
+      () => {
+        const out: Building[] = [...bdBuildings.values()];
+        for (const b of buildings.values()) if (!bdCells.current.has(bdCellOf(b.ring[0][0], b.ring[0][1]))) out.push(b);
+        setEngineInput(out);
+      },
+      bdInFlight.current.size > 0 ? 1500 : 300,
+    );
+    return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bdBuildings, buildings, bdVersion]);
 
+  const engineId = useRef(0);
   const engine = useMemo(() => {
-    if (engineBuildings.length === 0) return null;
-    const first = engineBuildings[0];
-    return new ShadowEngine(engineBuildings, { lat: first.ring[0][0], lng: first.ring[0][1] });
-  }, [engineBuildings]);
-
-  /** 3D : on affiche la BD TOPO quand toute la vue est couverte, sinon les tuiles. */
-  const bdView = useMemo(() => {
-    if (!view || bdBuildings.size === 0) return { use: false, list: [] as Building[] };
-    const covered = cellsFor(view.bbox, BDCELL).every(({ i, j }) => bdCells.current.has(cellKey(i, j)));
-    if (!covered) return { use: false, list: [] as Building[] };
-    const b = expandBBox(view.bbox, 300);
-    return { use: true, list: [...bdBuildings.values()].filter((x) => inBBox({ lat: x.ring[0][0], lng: x.ring[0][1] }, b)) };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, bdBuildings, bdVersion]);
+    if (engineInput.length === 0) return null;
+    engineId.current++;
+    const first = engineInput[0];
+    return new ShadowEngine(engineInput, { lat: first.ring[0][0], lng: first.ring[0][1] });
+  }, [engineInput]);
 
   const allVenues = useMemo(() => [...venues.values()], [venues]);
   const matcher = useMemo(() => new VenueMatcher(allVenues), [allVenues]);
@@ -329,16 +328,26 @@ export default function App() {
     return { byList, unmatched, anyList };
   }, [data.lists, matcher]);
 
+  /* ---------- Terrasses Ville de Paris ---------- */
+  const allTerraces = useMemo(() => [...terraces.values()], [terraces]);
+  const terracesByVenue = useMemo(() => matchTerraces(allTerraces, allVenues), [allTerraces, allVenues]);
+  const openTerraces = useCallback((id: string) => (terracesByVenue.get(id) ?? []).filter((t) => !t.closed), [terracesByVenue]);
+
+  /**
+   * Lieux retenus : à Paris, uniquement ceux qui ont une terrasse ouverte autorisée.
+   * Hors Paris (pas de données de terrasses), tous les établissements.
+   */
+  const hasTerrace = useCallback(
+    (v: Venue) => openTerraces(v.id).length > 0 || v.outdoorSeating === true || !inBBox(v, PARIS_BOUNDS),
+    [openTerraces],
+  );
+
   /* ---------- Établissements dans la vue + soleil ---------- */
   const viewVenues = useMemo(() => {
     if (!view) return [];
     const b = expandBBox(view.bbox, 50);
-    return allVenues.filter((v) => inBBox(v, b));
-  }, [allVenues, view]);
-
-  /* ---------- Terrasses Ville de Paris ---------- */
-  const allTerraces = useMemo(() => [...terraces.values()], [terraces]);
-  const terracesByVenue = useMemo(() => matchTerraces(allTerraces, allVenues), [allTerraces, allVenues]);
+    return allVenues.filter((v) => inBBox(v, b) && hasTerrace(v));
+  }, [allVenues, view, hasTerrace]);
 
   // Rectangles reconstruits, mis en cache par moteur (ils dépendent des façades chargées).
   const shapeCache = useMemo(() => new Map<string, TerraceShape>(), [engine]);
@@ -355,51 +364,98 @@ export default function App() {
     [engine, shapeCache],
   );
 
-  const sunFor = useCallback(
-    (v: Venue): SunInfo | undefined => {
-      if (!engine) return undefined;
-      const ts = (terracesByVenue.get(v.id) ?? []).filter((t) => !t.closed);
-      if (ts.length) {
-        const samples = ts.flatMap((t) => shapeOf(t)?.samples ?? []);
-        if (samples.length) return engine.infoShape(samples, time, 240, 10);
-      }
-      return engine.info(v.lat, v.lng, time, 240, 10);
+  const samplesOf = useCallback(
+    (v: Venue): [number, number][] => {
+      const s = openTerraces(v.id).flatMap((t) => shapeOf(t)?.samples ?? []);
+      return s.length ? s.slice(0, 9) : [[v.lat, v.lng]];
     },
-    [engine, terracesByVenue, shapeOf, time],
+    [openTerraces, shapeOf],
   );
 
-  const sun = useMemo(() => {
-    const out = new Map<string, SunInfo>();
-    if (!engine || !view) return out;
+  // Journées précalculées, par lieu : calcul en tâche de fond, par petits lots, les plus proches d'abord.
+  const timelines = useRef(new Map<string, { key: string; tl: Timeline }>());
+  const [tlVersion, setTlVersion] = useState(0);
+  const dayKey = localDateStr(time);
+  const [computing, setComputing] = useState(0);
+  useEffect(() => {
+    if (!engine || !view) return;
+    const eid = engineId.current;
     const c = view.center;
-    const sorted = [...viewVenues]
+    const queue = viewVenues
+      .filter((v) => timelines.current.get(v.id)?.key !== `${eid}|${dayKey}`)
       .sort((a, b) => distanceM(c.lat, c.lng, a.lat, a.lng) - distanceM(c.lat, c.lng, b.lat, b.lng))
       .slice(0, MAX_SUN_COMPUTE);
-    for (const v of sorted) {
-      const info = sunFor(v);
-      if (info) out.set(v.id, info);
+    if (!queue.length) return;
+    let cancelled = false;
+    setComputing(queue.length);
+    const day = new Date(time);
+    const tick = () => {
+      if (cancelled) return;
+      const start = performance.now();
+      while (queue.length && performance.now() - start < 14) {
+        const v = queue.shift()!;
+        timelines.current.set(v.id, { key: `${eid}|${dayKey}`, tl: computeTimeline(engine, samplesOf(v), day) });
+      }
+      setTlVersion((x) => x + 1);
+      setComputing(queue.length);
+      if (queue.length) setTimeout(tick, 0);
+    };
+    const id = setTimeout(tick, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, viewVenues, dayKey, samplesOf]);
+
+  const sunFor = useCallback(
+    (v: Venue): SunInfo | undefined => {
+      const e = timelines.current.get(v.id);
+      if (e) return infoFromTimeline(e.tl, time);
+      if (!engine) return undefined;
+      const tl = computeTimeline(engine, samplesOf(v), time);
+      timelines.current.set(v.id, { key: `${engineId.current}|${dayKey}`, tl });
+      return infoFromTimeline(tl, time);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [engine, samplesOf, time, dayKey, tlVersion],
+  );
+
+  // Lecture des journées : instantané quand on bouge le curseur.
+  const sun = useMemo(() => {
+    const out = new Map<string, SunInfo>();
+    for (const v of viewVenues) {
+      const e = timelines.current.get(v.id);
+      if (e) out.set(v.id, infoFromTimeline(e.tl, time));
     }
     return out;
-  }, [engine, viewVenues, view, sunFor]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewVenues, time, tlVersion]);
 
   const terraceShapes = useMemo(() => {
     if (!engine || !view || view.zoom < 15.5) return [];
-    const b = expandBBox(view.bbox, 30);
-    return allTerraces
-      .filter((t) => inBBox(t, b))
-      .slice(0, 1500)
-      .map((t) => {
-        const sh = shapeOf(t)!;
-        const st = t.closed ? "closed" : engine.shareAt(sh.samples, time).state;
-        return { ring: sh.ring, state: st };
-      });
-  }, [engine, view, allTerraces, shapeOf, time]);
+    const out: { ring: [number, number][]; state: string }[] = [];
+    for (const v of viewVenues) {
+      const st = sun.get(v.id)?.state ?? "unknown";
+      for (const t of openTerraces(v.id)) {
+        const sh = shapeOf(t);
+        if (sh) out.push({ ring: sh.ring, state: st });
+      }
+    }
+    return out;
+  }, [engine, view, viewVenues, openTerraces, shapeOf, sun]);
 
+  // Ombres dessinées : coûteuses, on attend que le curseur s'arrête (150 ms) avant de les recalculer.
+  const [shadowTime, setShadowTime] = useState(time);
+  useEffect(() => {
+    const id = setTimeout(() => setShadowTime(time), 150);
+    return () => clearTimeout(id);
+  }, [time]);
   const shadows = useMemo(() => {
-    if (!engine || !view || !showShadows || view.zoom < 15) return [];
-    const b = expandBBox(view.bbox, 100);
-    return engine.shadowPolygons(time, (bd) => bd.ring.some(([la, ln]) => inBBox({ lat: la, lng: ln }, b)));
-  }, [engine, view, showShadows, time]);
+    if (!engine || !view || !showShadows || view.zoom < 16) return [];
+    const b = expandBBox(view.bbox, 60);
+    return engine.shadowPolygons(shadowTime, (bd) => inBBox({ lat: bd.ring[0][0], lng: bd.ring[0][1] }, b));
+  }, [engine, view, showShadows, shadowTime]);
 
   const wx = conditionsAt(weather, time, live);
   const cloud = wx ? wx.cloud : null;
@@ -568,9 +624,6 @@ export default function App() {
             <input type="date" value={localDateStr(time)} onChange={(e) => setDay(e.target.value)} aria-label="Jour" />
             <strong className="clock">{time.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</strong>
             <button className={live ? "chip on" : "chip"} onClick={() => setLive(true)}>Maintenant</button>
-            <button className={pitch3d ? "chip on" : "chip"} onClick={() => setPitch3d((x) => !x)}>
-              {pitch3d ? "3D" : "2D"}
-            </button>
           </div>
           <input
             type="range"
@@ -689,7 +742,6 @@ export default function App() {
               </div>
               <div className="row wrap">
                 <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)}>Au soleil</button>
-                <button className={onlyTerrace ? "chip on" : "chip"} onClick={() => setOnlyTerrace((x) => !x)}>Avec terrasse</button>
                 <button className={onlyFav ? "chip on" : "chip"} onClick={() => setOnlyFav((x) => !x)}>Favoris ({data.favorites.length})</button>
                 <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)}>Ombres</button>
                 {data.lists.length > 0 && (
@@ -708,7 +760,8 @@ export default function App() {
               )}
             </div>
 
-            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux · {engineBuildings.length} bâtiments · {terracesByVenue.size} terrasses Ville de Paris rattachées · hauteurs {bdView.use ? "IGN BD TOPO" : bdError ? `des tuiles (IGN indisponible : ${bdError})` : "des tuiles"}</p>
+            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux · {engineInput.length} bâtiments · hauteurs {bdBuildings.size ? "IGN BD TOPO" : bdError ? `des tuiles (IGN indisponible : ${bdError})` : "des tuiles"}
+              {computing > 0 && ` · calcul du soleil (${computing} restants)`}</p>
 
             <ul className="results">
               {sorted.slice(0, 200).map((v) => {
@@ -786,11 +839,8 @@ export default function App() {
           externalPins={externalPins}
           cloudy={cloudy}
           time={time}
-          pitch3d={pitch3d}
           defaultHeight={data.settings.defaultBuildingHeight}
           onBuildings={onBuildings}
-          bdBuildings={bdView.list}
-          useBd={bdView.use}
           onVenues={onVenues}
           flyTo={flyTo}
           onSelect={setSelectedId}

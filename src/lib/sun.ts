@@ -134,7 +134,7 @@ export class ShadowEngine {
   /**
    * Reconstruit le rectangle d'une terrasse à partir de son point et de ses dimensions :
    * grand côté parallèle à la façade la plus proche (≤ 25 m), petit côté vers la chaussée.
-   * Le point Ville de Paris est pris comme centre. 6 points d'échantillonnage (3 × 2).
+   * Le point Ville de Paris est pris comme centre. 3 points d'échantillonnage le long de la terrasse.
    */
   terraceShape(lat: number, lng: number, length: number, width: number): TerraceShape {
     const o = project(lat, lng, this.lat0, this.lng0);
@@ -175,7 +175,7 @@ export class ShadowEngine {
     const corner = (a: number, b: number) => unproject({ x: o.x + ux * a + nx * b, y: o.y + uy * a + ny * b }, this.lat0, this.lng0);
     const ring = [corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
     const samples: [number, number][] = [];
-    for (const a of [-0.66, 0, 0.66]) for (const b of [-0.5, 0.5]) samples.push(corner(a * hl, b * hw));
+    for (const a of [-0.6, 0, 0.6]) samples.push(corner(a * hl, 0));
     return { ring, samples };
   }
 
@@ -200,4 +200,77 @@ export class ShadowEngine {
 export function sunTimes(date: Date, lat: number, lng: number) {
   const t = SunCalc.getTimes(date, lat, lng);
   return { sunrise: t.sunrise, sunset: t.sunset };
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Journée précalculée : un état par pas de 10 min entre lever et coucher du soleil.
+ * Calculée une fois par lieu et par jour, elle rend le curseur horaire instantané.
+ * ------------------------------------------------------------------------------------------- */
+
+export interface Timeline {
+  t0: number; // ms, premier pas (lever arrondi)
+  stepMs: number;
+  states: Uint8Array; // 0 nuit, 1 ombre, 2 soleil
+  shares: Float32Array; // part de terrasse au soleil
+}
+
+const CODE: SunState[] = ["night", "shade", "sun"];
+
+export function computeTimeline(
+  engine: ShadowEngine,
+  samples: [number, number][],
+  day: Date,
+  stepMin = 10,
+): Timeline {
+  const [lat, lng] = samples[0];
+  const noon = new Date(day);
+  noon.setHours(12, 0, 0, 0);
+  const { sunrise, sunset } = sunTimes(noon, lat, lng);
+  const stepMs = stepMin * 60_000;
+  const t0 = Math.floor(sunrise.getTime() / stepMs) * stepMs;
+  const n = Math.max(1, Math.ceil((sunset.getTime() - t0) / stepMs) + 1);
+  const states = new Uint8Array(n);
+  const shares = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = new Date(t0 + i * stepMs);
+    if (samples.length === 1) {
+      const st = engine.stateAt(lat, lng, d);
+      states[i] = CODE.indexOf(st);
+      shares[i] = st === "sun" ? 1 : 0;
+    } else {
+      const r = engine.shareAt(samples, d);
+      states[i] = CODE.indexOf(r.state);
+      shares[i] = r.share;
+    }
+  }
+  return { t0, stepMs, states, shares };
+}
+
+/** Lecture O(1) de l'état à l'instant t, puis recherche du prochain changement. */
+export function infoFromTimeline(tl: Timeline, t: Date): SunInfo {
+  const ms = t.getTime();
+  const n = tl.states.length;
+  const end = tl.t0 + (n - 1) * tl.stepMs;
+  if (ms < tl.t0) {
+    return { state: "night", minutesUntilChange: Math.round((tl.t0 - ms) / 60_000), nextState: CODE[tl.states[0]] };
+  }
+  if (ms > end) return { state: "night", minutesUntilChange: null };
+  const i = Math.min(n - 1, Math.floor((ms - tl.t0) / tl.stepMs));
+  const cur = tl.states[i];
+  for (let j = i + 1; j < n; j++) {
+    if (tl.states[j] !== cur) {
+      return {
+        state: CODE[cur],
+        minutesUntilChange: Math.max(1, Math.round((tl.t0 + j * tl.stepMs - ms) / 60_000)),
+        nextState: CODE[tl.states[j]],
+        sunShare: tl.shares[i],
+      };
+    }
+  }
+  return {
+    state: CODE[cur],
+    minutesUntilChange: Math.max(1, Math.round((end - ms) / 60_000)),
+    nextState: "night",
+    sunShare: tl.shares[i],
+  };
 }
