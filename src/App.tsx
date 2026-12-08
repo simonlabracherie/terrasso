@@ -10,12 +10,28 @@ import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weath
 import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
 import { fetchParisTerraces, matchTerraces } from "./lib/parisTerraces";
+import { fetchBdTopo, inFrance } from "./lib/bdtopo";
+import type { Observation } from "./lib/validation";
+import {
+  CommunityPrice,
+  backendConfigured,
+  deleteObservation,
+  ensureSession,
+  fetchCommunityPrices,
+  pullFavorites,
+  pushFavorite,
+  pushObservation,
+  submitPrice,
+} from "./lib/backend";
 import { distanceM } from "./lib/geo";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Terrace, TerraceShape, Venue } from "./lib/types";
 
 const CELL = 0.01; // établissements : ~1,1 km × 0,75 km à Paris
 const MIN_ZOOM_LOAD = BUILDINGS_MIN_ZOOM;
+const BDCELL = 0.005; // cellules BD TOPO : ~550 m × 370 m à Paris, une requête chacune
+const BD_MIN_ZOOM = 15;
+const BD_CONCURRENCY = 3;
 const MAX_SUN_COMPUTE = 400;
 const ALL_KINDS: Kind[] = ["bar", "pub", "restaurant", "cafe", "biergarten", "fast_food"];
 
@@ -42,6 +58,17 @@ export default function App() {
   const [venues, setVenues] = useState<Map<string, Venue>>(new Map());
   const [buildings, setBuildings] = useState<Map<string, Building>>(new Map());
   const [terraces, setTerraces] = useState<Map<string, Terrace>>(new Map());
+  // Bâtiments IGN BD TOPO (hauteurs mesurées) ; les tuiles servent de repli hors des cellules chargées.
+  const [bdBuildings, setBdBuildings] = useState<Map<string, Building>>(new Map());
+  const bdCells = useRef(new Set<string>());
+  const bdInFlight = useRef(new Set<string>());
+  const [bdVersion, setBdVersion] = useState(0);
+  const [bdError, setBdError] = useState<string | null>(null);
+
+  // Backend (Supabase) : prix communautaires, favoris et observations synchronisés.
+  const [sync, setSync] = useState<"local" | "connecting" | "on" | "error">(backendConfigured() ? "connecting" : "local");
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [community, setCommunity] = useState<Map<string, CommunityPrice>>(new Map());
   const loadedCells = useRef(new Set<string>());
   const [view, setView] = useState<MapMove | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -119,6 +146,49 @@ export default function App() {
     setBuildings(new Map(bs.map((b) => [b.id, b])));
   }, []);
 
+  const loadBdTopo = useCallback(
+    (m: MapMove) => {
+      if (m.zoom < BD_MIN_ZOOM || bdError || !inFrance(m.bbox)) return;
+      const want = cellsFor(expandBBox(m.bbox, 150), BDCELL)
+        .filter(({ i, j }) => !bdCells.current.has(cellKey(i, j)) && !bdInFlight.current.has(cellKey(i, j)))
+        .sort(
+          (a, b) =>
+            Math.hypot((a.i + 0.5) * BDCELL - m.center.lat, (a.j + 0.5) * BDCELL - m.center.lng) -
+            Math.hypot((b.i + 0.5) * BDCELL - m.center.lat, (b.j + 0.5) * BDCELL - m.center.lng),
+        );
+      if (!want.length) return;
+      want.forEach(({ i, j }) => bdInFlight.current.add(cellKey(i, j)));
+      const queue = [...want];
+      const worker = async () => {
+        for (let c = queue.shift(); c; c = queue.shift()) {
+          const k = cellKey(c.i, c.j);
+          try {
+            const box: BBox = { south: c.i * BDCELL, north: (c.i + 1) * BDCELL, west: c.j * BDCELL, east: (c.j + 1) * BDCELL };
+            const bs = await fetchBdTopo(box, data.settings.defaultBuildingHeight);
+            setBdBuildings((prev) => {
+              const next = new Map(prev);
+              bs.forEach((b) => next.set(b.id, b));
+              return next;
+            });
+            bdCells.current.add(k);
+            setBdVersion((v) => v + 1);
+          } catch (e) {
+            // Échec réseau ou CORS : hauteurs des tuiles en attendant, nouvel essai dans 1 min.
+            setBdError((e as Error).message);
+            queue.length = 0;
+            setTimeout(() => setBdError(null), 60_000);
+          } finally {
+            bdInFlight.current.delete(k);
+          }
+        }
+      };
+      for (let w = 0; w < Math.min(BD_CONCURRENCY, want.length); w++) worker();
+    },
+    [bdError, data.settings.defaultBuildingHeight],
+  );
+
+  const bdCellOf = (lat: number, lng: number) => cellKey(Math.floor(lat / BDCELL), Math.floor(lng / BDCELL));
+
   const onVenues = useCallback((vs: Venue[]) => {
     setVenues((prev) => {
       let changed = false;
@@ -136,13 +206,14 @@ export default function App() {
     (m: MapMove) => {
       setView(m);
       loadView(m);
+      loadBdTopo(m);
       const c = weatherCenter.current;
       if (!c || distanceM(c.lat, c.lng, m.center.lat, m.center.lng) > 5000) {
         weatherCenter.current = m.center;
         fetchWeather(m.center.lat, m.center.lng).then(setWeather).catch(() => setWeather(null));
       }
     },
-    [loadView],
+    [loadView, loadBdTopo],
   );
 
   useEffect(() => {
@@ -153,12 +224,86 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (!backendConfigured()) return;
+    (async () => {
+      try {
+        await ensureSession();
+        const remote = await pullFavorites();
+        setData((d) => {
+          const local = new Set(d.favorites);
+          // Les favoris locaux absents du serveur y sont envoyés une fois.
+          d.favorites.filter((id) => !remote.includes(id)).forEach((id) => {
+            const v = venues.get(id);
+            pushFavorite(v ?? { id, name: "", lat: 0, lng: 0 }, true).catch(() => undefined);
+          });
+          return { ...d, favorites: [...new Set([...local, ...remote])] };
+        });
+        setSync("on");
+      } catch (e) {
+        setSync("error");
+        setSyncError((e as Error).message);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const refreshPrices = useCallback(
+    (b: BBox) => {
+      if (sync !== "on") return;
+      fetchCommunityPrices(expandBBox(b, 200))
+        .then((m) =>
+          setCommunity((prev) => {
+            const next = new Map(prev);
+            m.forEach((v, k) => next.set(k, v));
+            return next;
+          }),
+        )
+        .catch((e) => setSyncError((e as Error).message));
+    },
+    [sync],
+  );
+  useEffect(() => {
+    if (view && view.zoom >= MIN_ZOOM_LOAD) refreshPrices(view.bbox);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, sync]);
+
+  /** Prix utilisé pour trier et filtrer : médiane communautaire (50 cl), sinon ma saisie. */
+  const priceOf = useCallback(
+    (id: string): { value: number; n: number } | null => {
+      const c = community.get(id);
+      if (c) return { value: Math.min(c.pint50, c.happy50 ?? Infinity), n: c.n };
+      const own = data.prices[id];
+      if (own) return { value: Math.min(own.pint, own.happyHour ?? Infinity) * (50 / (own.volumeCl ?? 50)), n: 0 };
+      return null;
+    },
+    [community, data.prices],
+  );
+
   /* ---------- Moteur d'ombres ---------- */
+  /** Bâtiments du moteur : BD TOPO là où elle est chargée, tuiles ailleurs. */
+  const engineBuildings = useMemo(() => {
+    const out: Building[] = [...bdBuildings.values()];
+    for (const b of buildings.values()) if (!bdCells.current.has(bdCellOf(b.ring[0][0], b.ring[0][1]))) out.push(b);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bdBuildings, buildings, bdVersion]);
+
   const engine = useMemo(() => {
-    if (buildings.size === 0) return null;
-    const first = buildings.values().next().value as Building;
-    return new ShadowEngine([...buildings.values()], { lat: first.ring[0][0], lng: first.ring[0][1] });
-  }, [buildings]);
+    if (engineBuildings.length === 0) return null;
+    const first = engineBuildings[0];
+    return new ShadowEngine(engineBuildings, { lat: first.ring[0][0], lng: first.ring[0][1] });
+  }, [engineBuildings]);
+
+  /** 3D : on affiche la BD TOPO quand toute la vue est couverte, sinon les tuiles. */
+  const bdView = useMemo(() => {
+    if (!view || bdBuildings.size === 0) return { use: false, list: [] as Building[] };
+    const covered = cellsFor(view.bbox, BDCELL).every(({ i, j }) => bdCells.current.has(cellKey(i, j)));
+    if (!covered) return { use: false, list: [] as Building[] };
+    const b = expandBBox(view.bbox, 300);
+    return { use: true, list: [...bdBuildings.values()].filter((x) => inBBox({ lat: x.ring[0][0], lng: x.ring[0][1] }, b)) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, bdBuildings, bdVersion]);
 
   const allVenues = useMemo(() => [...venues.values()], [venues]);
   const matcher = useMemo(() => new VenueMatcher(allVenues), [allVenues]);
@@ -278,12 +423,12 @@ export default function App() {
       if (onlyTerrace && v.outdoorSeating !== true && !terracesByVenue.has(v.id)) return false;
       if (onlySun && sun.get(v.id)?.state !== "sun") return false;
       if (Number.isFinite(mp)) {
-        const pr = data.prices[v.id];
-        if (!pr || Math.min(pr.pint, pr.happyHour ?? Infinity) > mp) return false;
+        const pr = priceOf(v.id);
+        if (!pr || pr.value > mp) return false;
       }
       return true;
     });
-  }, [allVenues, viewVenues, kinds, q, onlyFav, onlyTerrace, onlySun, maxPrice, activeListId, listMatches, favorites, sun, data.prices, terracesByVenue]);
+  }, [allVenues, viewVenues, kinds, q, onlyFav, onlyTerrace, onlySun, maxPrice, activeListId, listMatches, favorites, sun, priceOf, terracesByVenue]);
 
   const sorted = useMemo(() => {
     const c = view?.center ?? { lat: 48.8566, lng: 2.3522 };
@@ -303,9 +448,8 @@ export default function App() {
         return dist(a) - dist(b);
       },
       beer: (a, b) => {
-        const pa = data.prices[a.id], pb = data.prices[b.id];
-        const xa = pa ? Math.min(pa.pint, pa.happyHour ?? Infinity) : Infinity;
-        const xb = pb ? Math.min(pb.pint, pb.happyHour ?? Infinity) : Infinity;
+        const xa = priceOf(a.id)?.value ?? Infinity;
+        const xb = priceOf(b.id)?.value ?? Infinity;
         return xa !== xb ? xa - xb : dist(a) - dist(b);
       },
       rating: (a, b) => {
@@ -317,12 +461,41 @@ export default function App() {
     };
     return arr.sort(cmp[sort]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtered, sort, sun, data.prices, data.myRatings, google, view]);
+  }, [filtered, sort, sun, priceOf, data.myRatings, google, view]);
 
   /* ---------- Actions utilisateur ---------- */
   const update = (f: (d: UserData) => UserData) => setData((d) => f(d));
-  const toggleFav = (id: string) =>
-    update((d) => ({ ...d, favorites: d.favorites.includes(id) ? d.favorites.filter((x) => x !== id) : [...d.favorites, id] }));
+  const toggleFav = (id: string) => {
+    const on = !data.favorites.includes(id);
+    update((d) => ({ ...d, favorites: on ? [...d.favorites, id] : d.favorites.filter((x) => x !== id) }));
+    if (sync === "on") {
+      const v = venues.get(id);
+      pushFavorite(v ?? { id, name: "", lat: 0, lng: 0 }, on).catch((e) => setSyncError((e as Error).message));
+    }
+  };
+
+  const addObservation = (v: Venue, observed: Observation["observed"]) => {
+    const info = sunFor(v);
+    const ts = (terracesByVenue.get(v.id) ?? []).filter((t) => !t.closed);
+    const o: Observation = {
+      id: Math.random().toString(36).slice(2, 10),
+      venueId: v.id,
+      venueName: v.name,
+      lat: v.lat,
+      lng: v.lng,
+      observedAt: new Date().toISOString(),
+      predicted: info?.state ?? "unknown",
+      sunShare: info?.sunShare,
+      observed,
+      cloud: cloud ?? undefined,
+      heightSource: bdCells.current.has(bdCellOf(v.lat, v.lng)) ? "bdtopo" : engine ? "tiles" : "unknown",
+      terraceSource: ts.length ? "paris" : "point",
+      defaultHeight: data.settings.defaultBuildingHeight,
+    };
+    update((d) => ({ ...d, observations: [...d.observations, o] }));
+    if (sync === "on") pushObservation(o).catch((e) => setSyncError((e as Error).message));
+    return o;
+  };
 
   const fetchGoogle = async (v: Venue) => {
     const key = data.settings.googleApiKey;
@@ -374,6 +547,9 @@ export default function App() {
           <h1>Terrasso</h1>
           <div className="row">
             <button onClick={() => setPanel(true)}>Listes et réglages</button>
+            <span className={`sync ${sync}`} title={syncError ?? undefined}>
+              {sync === "on" ? "Synchro" : sync === "connecting" ? "Connexion…" : sync === "error" ? "Hors ligne" : "Local"}
+            </span>
             <button
               onClick={() =>
                 navigator.geolocation?.getCurrentPosition(
@@ -441,20 +617,26 @@ export default function App() {
             verdict={terraceVerdict((sun.get(selected.id) ?? undefined)?.state, wx)}
             isFavorite={favorites.has(selected.id)}
             price={data.prices[selected.id]}
+            community={community.get(selected.id)}
+            syncOn={sync === "on"}
             myRating={data.myRatings[selected.id]}
             google={google[selected.id]}
             googleEnabled={!!data.settings.googleApiKey}
             lists={data.lists.filter((l) => listMatches.byList.get(l.id)?.has(selected.id))}
             onClose={() => setSelectedId(null)}
             onToggleFavorite={() => toggleFav(selected.id)}
-            onSetPrice={(p) =>
+            onSetPrice={async (p) => {
               update((d) => {
                 const prices = { ...d.prices };
                 if (p) prices[selected.id] = p;
                 else delete prices[selected.id];
                 return { ...d, prices };
-              })
-            }
+              });
+              if (p && sync === "on") {
+                await submitPrice(selected, p.pint, p.happyHour, p.volumeCl ?? 50);
+                if (view) refreshPrices(view.bbox);
+              }
+            }}
             onSetMyRating={(r) =>
               update((d) => {
                 const myRatings = { ...d.myRatings };
@@ -464,6 +646,9 @@ export default function App() {
               })
             }
             onFetchGoogle={() => fetchGoogle(selected)}
+            canObserve={live}
+            observationCount={data.observations.filter((o) => o.venueId === selected.id).length}
+            onObserve={(obs) => addObservation(selected, obs)}
           />
         ) : (
           <>
@@ -523,12 +708,12 @@ export default function App() {
               )}
             </div>
 
-            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux · {buildings.size} bâtiments · {terracesByVenue.size} terrasses Ville de Paris rattachées</p>
+            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux · {engineBuildings.length} bâtiments · {terracesByVenue.size} terrasses Ville de Paris rattachées · hauteurs {bdView.use ? "IGN BD TOPO" : bdError ? `des tuiles (IGN indisponible : ${bdError})` : "des tuiles"}</p>
 
             <ul className="results">
               {sorted.slice(0, 200).map((v) => {
                 const s = sun.get(v.id);
-                const pr = data.prices[v.id];
+                const pr = priceOf(v.id);
                 const r = ratingOf(v.id);
                 return (
                   <li key={v.id}>
@@ -551,7 +736,12 @@ export default function App() {
                         </span>
                       </span>
                       <span className="meta">
-                        {pr && <span className="price">{fmtPrice(Math.min(pr.pint, pr.happyHour ?? Infinity))}</span>}
+                        {pr && (
+                          <span className="price" title={pr.n ? `Médiane de ${pr.n} prix (50 cl)` : "Ton prix"}>
+                            {fmtPrice(Math.round(pr.value * 100) / 100)}
+                            {pr.n > 0 && <span className="tiny muted"> ({pr.n})</span>}
+                          </span>
+                        )}
                         {r != null && <span className="small">★ {r.toFixed(1)}</span>}
                         {sort === "distance" && view && (
                           <span className="small muted">{Math.round(distanceM(view.center.lat, view.center.lng, v.lat, v.lng))} m</span>
@@ -599,6 +789,8 @@ export default function App() {
           pitch3d={pitch3d}
           defaultHeight={data.settings.defaultBuildingHeight}
           onBuildings={onBuildings}
+          bdBuildings={bdView.list}
+          useBd={bdView.use}
           onVenues={onVenues}
           flyTo={flyTo}
           onSelect={setSelectedId}
@@ -609,6 +801,12 @@ export default function App() {
       {panel && (
         <ListsPanel
           data={data}
+          onDeleteObservation={(id) => {
+            update((d) => ({ ...d, observations: d.observations.filter((o) => o.id !== id) }));
+            if (sync === "on") deleteObservation(id).catch(() => undefined);
+          }}
+          sync={sync}
+          syncError={syncError}
           venues={allVenues}
           activeListId={activeListId}
           onClose={() => setPanel(false)}

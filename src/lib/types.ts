@@ -40,7 +40,7 @@ export interface Building {
   id: string;
   ring: [number, number][];
   height: number;
-  heightSource: "height" | "levels" | "default";
+  heightSource: "height" | "levels" | "default" | "bdtopo";
 }
 
 export type SunState = "sun" | "shade" | "night";
@@ -58,6 +58,8 @@ export interface SunInfo {
 export interface BeerPrice {
   pint: number;
   happyHour?: number;
+  /** Volume du verre en cl (50 par défaut : pinte française). */
+  volumeCl?: number;
   updatedAt: string;
 }
 

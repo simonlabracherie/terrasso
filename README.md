@@ -13,7 +13,7 @@ npm test           # moteur d'ombres + import Takeout
 npm run build      # typecheck + bundle de prod dans dist/
 ```
 
-Aucune clé n'est nécessaire pour la carte, les établissements, le soleil et la météo. Une clé Google Maps est
+Aucune clé n'est nécessaire pour la carte, les établissements, le soleil, la météo et les hauteurs IGN. Le partage des prix demande un projet Supabase gratuit : voir `docs/BACKEND.md`. Une clé Google Maps est
 optionnelle (notes Google), à saisir dans « Listes et réglages ».
 
 ## Ce que fait le MVP
@@ -26,7 +26,10 @@ optionnelle (notes Google), à saisir dans « Listes et réglages ».
 | Météo en direct (temp., ressenti, nuages, vent, pluie) + prévisions horaires cliquables | Open-Meteo, rafraîchie toutes les 10 min | `src/lib/weather.ts`, `src/components/WeatherStrip.tsx` |
 | Curseur heure / date pour planifier | local | `src/App.tsx` |
 | Terrasses réelles à Paris : présence, type, dimensions, % de la surface au soleil | Open data Ville de Paris « terrasses-autorisations » (ODbL) | `src/lib/parisTerraces.ts`, `ShadowEngine.terraceShape` |
-| Favoris, prix de la pinte (normal + happy hour), ma note | `localStorage` | `src/lib/storage.ts` |
+| Hauteurs réelles des bâtiments (France) | IGN BD TOPO® V3 via WFS Géoplateforme, repli sur les tuiles | `src/lib/bdtopo.ts` |
+| Vérification terrain : soleil / mi-ombre / ombre vus sur place, matrice de confusion, export CSV | local + backend | `src/lib/validation.ts`, `docs/validation.R` |
+| Prix communautaires (médiane 120 j ramenée à 50 cl), favoris et observations synchronisés | Supabase, optionnel | `src/lib/backend.ts`, `supabase/migrations/001_init.sql`, `docs/BACKEND.md` |
+| Favoris, prix de la pinte (normal + happy hour), ma note | `localStorage` (cache local, même avec backend) | `src/lib/storage.ts` |
 | Import des listes Google Maps (Takeout CSV + `Saved Places.json`) et filtre par liste | fichiers utilisateur | `src/lib/takeout.ts` |
 | Notes Google (à la demande) | Maps JS API, classe `Place` | `src/lib/google.ts` |
 | Tri : soleil, prix de la pinte, note, distance, nom | local | `src/App.tsx` |
@@ -45,7 +48,7 @@ pas celles que tu as seulement rejointes.
 
 ## Limites connues
 
-- Hauteur des bâtiments : `render_height` des tuiles OpenMapTiles (issu de `height` ou `building:levels`). Quand OSM n'a rien, OpenMapTiles met 5 m : on remplace par 18 m (réglable). Arbres, auvents et
+- Hauteur des bâtiments : en France, hauteur mesurée de la BD TOPO (IGN). Ailleurs, ou si l'IGN ne répond pas, `render_height` des tuiles OpenMapTiles (issu de `height` ou `building:levels`). Quand OSM n'a rien, OpenMapTiles met 5 m : on remplace par 18 m (réglable). Arbres, auvents et
   parasols ignorés. Obstacles au-delà de 400 m ignorés (soleil très bas).
 - La position OSM d'un établissement est un point, pas la géométrie de la terrasse. Le bâtiment qui contient le point
   est ignoré pour ne pas ombrer sa propre terrasse.

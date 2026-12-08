@@ -29,6 +29,8 @@ interface Props {
   onMove: (m: MapMove) => void;
   onBuildings: (b: Building[]) => void;
   onVenues: (v: Venue[]) => void;
+  bdBuildings: Building[];
+  useBd: boolean;
 }
 
 /** Style vectoriel gratuit, sans clé : OpenFreeMap (schéma OpenMapTiles, couche "building" avec render_height). */
@@ -198,6 +200,22 @@ export default function MapView(p: Props) {
           firstSymbol,
         );
       }
+      m.addSource("bd", { type: "geojson", data: EMPTY });
+      m.addLayer(
+        {
+          id: "bd-3d",
+          type: "fill-extrusion",
+          source: "bd",
+          layout: { visibility: "none" },
+          paint: {
+            "fill-extrusion-color": "#e6dfd0",
+            "fill-extrusion-height": ["get", "h"],
+            "fill-extrusion-base": 0,
+            "fill-extrusion-opacity": 0.85,
+          },
+        },
+        firstSymbol,
+      );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
       m.addLayer({
         id: "terraces",
@@ -322,6 +340,21 @@ export default function MapView(p: Props) {
       })),
     });
   }, [p.shadows, isReady]);
+
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready.current || !m.getLayer("bd-3d")) return;
+    (m.getSource("bd") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: p.bdBuildings.map((b) => ({
+        type: "Feature",
+        properties: { h: b.height },
+        geometry: { type: "Polygon", coordinates: [[...b.ring.map(([la, ln]) => [ln, la]), [b.ring[0][1], b.ring[0][0]]]] },
+      })),
+    });
+    m.setLayoutProperty("bd-3d", "visibility", p.useBd ? "visible" : "none");
+    if (m.getLayer("buildings-3d")) m.setLayoutProperty("buildings-3d", "visibility", p.useBd ? "none" : "visible");
+  }, [p.bdBuildings, p.useBd, isReady]);
 
   useEffect(() => {
     if (!ready.current) return;

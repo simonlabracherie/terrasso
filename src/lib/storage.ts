@@ -1,4 +1,5 @@
 import type { BeerPrice, SavedList } from "./types";
+import type { Observation } from "./validation";
 
 /**
  * Persistance locale (MVP). Le schéma est volontairement plat pour migrer tel quel vers
@@ -10,6 +11,7 @@ export interface UserData {
   prices: Record<string, BeerPrice>;
   myRatings: Record<string, number>;
   lists: SavedList[];
+  observations: Observation[];
   settings: {
     googleApiKey?: string;
     defaultBuildingHeight: number;
@@ -24,6 +26,7 @@ export const emptyUserData = (): UserData => ({
   prices: {},
   myRatings: {},
   lists: [],
+  observations: [],
   settings: { defaultBuildingHeight: 18 },
 });
 

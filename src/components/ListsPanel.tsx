@@ -3,6 +3,7 @@ import type { SavedList, Venue } from "../lib/types";
 import { VenueMatcher, parseTakeoutCSV, parseTakeoutJSON } from "../lib/takeout";
 import type { UserData } from "../lib/storage";
 import { exportUserData } from "../lib/storage";
+import ValidationPanel from "./ValidationPanel";
 
 interface Props {
   data: UserData;
@@ -14,6 +15,9 @@ interface Props {
   onActivate: (id: string | null) => void;
   onSettings: (s: Partial<UserData["settings"]>) => void;
   onLocate: (lat: number, lng: number) => void;
+  onDeleteObservation: (id: string) => void;
+  sync: "local" | "connecting" | "on" | "error";
+  syncError: string | null;
 }
 
 export default function ListsPanel(p: Props) {
@@ -86,7 +90,19 @@ export default function ListsPanel(p: Props) {
           {p.data.lists.length === 0 && <li className="muted">Aucune liste importée.</li>}
         </ul>
 
+        <ValidationPanel observations={p.data.observations} onDelete={p.onDeleteObservation} />
+
         <h2>Réglages</h2>
+        <p className="small">
+          Synchronisation :{" "}
+          {p.sync === "on"
+            ? "connectée (prix communautaires, favoris et observations partagés entre tes appareils via le compte anonyme de ce navigateur)"
+            : p.sync === "local"
+              ? "désactivée, tout reste sur cet appareil (voir docs/BACKEND.md pour l'activer)"
+              : p.sync === "connecting"
+                ? "connexion…"
+                : `erreur : ${p.syncError ?? "inconnue"}`}
+        </p>
         <label className="block">
           Clé API Google Maps (optionnelle, pour les notes)
           <input

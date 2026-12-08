@@ -2,7 +2,10 @@ import { useState } from "react";
 import type { BeerPrice, GoogleRating, SavedList, SunInfo, Terrace, Venue } from "../lib/types";
 import { KIND_LABEL } from "../lib/overpass";
 import { googleMapsSearchUrl } from "../lib/google";
-import { sunLabel } from "./format";
+import { fmtPrice, sunLabel } from "./format";
+import type { CommunityPrice } from "../lib/backend";
+import type { Observation } from "../lib/validation";
+import { OBS_LABEL } from "../lib/validation";
 
 interface Props {
   venue: Venue;
@@ -12,29 +15,52 @@ interface Props {
   terraces: { t: Terrace; share?: number }[];
   isFavorite: boolean;
   price?: BeerPrice;
+  community?: CommunityPrice;
+  syncOn: boolean;
   myRating?: number;
   google?: GoogleRating;
   googleEnabled: boolean;
   lists: SavedList[];
   onClose: () => void;
   onToggleFavorite: () => void;
-  onSetPrice: (p: BeerPrice | null) => void;
+  onSetPrice: (p: BeerPrice | null) => Promise<void>;
   onSetMyRating: (r: number | null) => void;
   onFetchGoogle: () => Promise<void>;
+  canObserve: boolean;
+  observationCount: number;
+  onObserve: (o: Observation["observed"]) => Observation;
 }
 
 export default function VenueDetail(p: Props) {
   const v = p.venue;
   const [pint, setPint] = useState(p.price?.pint?.toString() ?? "");
   const [hh, setHh] = useState(p.price?.happyHour?.toString() ?? "");
+  const [vol, setVol] = useState(p.price?.volumeCl ?? 50);
+  const [priceMsg, setPriceMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [lastObs, setLastObs] = useState<Observation | null>(null);
 
-  const savePrice = () => {
+  const savePrice = async () => {
     const n = parseFloat(pint.replace(",", "."));
     const h = parseFloat(hh.replace(",", "."));
-    if (!Number.isFinite(n) || n <= 0) return p.onSetPrice(null);
-    p.onSetPrice({ pint: n, happyHour: Number.isFinite(h) && h > 0 ? h : undefined, updatedAt: new Date().toISOString() });
+    setPriceMsg(null);
+    if (!Number.isFinite(n) || n <= 0) {
+      await p.onSetPrice(null);
+      setPriceMsg("Prix effacé.");
+      return;
+    }
+    try {
+      await p.onSetPrice({
+        pint: n,
+        happyHour: Number.isFinite(h) && h > 0 ? h : undefined,
+        volumeCl: vol,
+        updatedAt: new Date().toISOString(),
+      });
+      setPriceMsg(p.syncOn ? "Merci, prix partagé avec la communauté." : "Enregistré sur cet appareil.");
+    } catch (e) {
+      setPriceMsg(`Enregistré ici, mais pas partagé : ${(e as Error).message}`);
+    }
   };
 
   return (
@@ -66,6 +92,34 @@ export default function VenueDetail(p: Props) {
         )}
       </div>
 
+      <section className="verify">
+        <h3>Vérifier sur place</h3>
+        {p.sun?.state === "night" ? (
+          <p className="small muted">Le soleil est couché : rien à vérifier pour l'instant.</p>
+        ) : p.canObserve ? (
+          <>
+            <p className="small muted">Tu es devant la terrasse ? Dis ce que tu vois, ça mesure la précision de l'app.</p>
+            <div className="row wrap">
+              {(["sun", "partial", "shade"] as const).map((k) => (
+                <button key={k} className={`obs-btn ${k}`} onClick={() => setLastObs(p.onObserve(k))}>
+                  {OBS_LABEL[k]}
+                </button>
+              ))}
+            </div>
+            {lastObs && (
+              <p className="small">
+                Enregistré : vu {OBS_LABEL[lastObs.observed].toLowerCase()}, l'app prédisait{" "}
+                {lastObs.predicted === "sun" ? "du soleil" : lastObs.predicted === "shade" ? "de l'ombre" : "la nuit ou rien"}
+                {lastObs.predicted === lastObs.observed ? " ✓" : ""}.
+              </p>
+            )}
+            {p.observationCount > 0 && !lastObs && <p className="small muted">{p.observationCount} observation(s) déjà faites ici.</p>}
+          </>
+        ) : (
+          <p className="small muted">Repasse en mode « Maintenant » pour enregistrer une observation.</p>
+        )}
+      </section>
+
       {p.terraces.length > 0 && (
         <section>
           <h3>Terrasses autorisées (Ville de Paris)</h3>
@@ -90,14 +144,34 @@ export default function VenueDetail(p: Props) {
         <div className="row">
           <label>
             Normal (€)
-            <input inputMode="decimal" value={pint} onChange={(e) => setPint(e.target.value)} onBlur={savePrice} placeholder="ex. 7,5" />
+            <input inputMode="decimal" value={pint} onChange={(e) => setPint(e.target.value)} placeholder="ex. 7,5" />
           </label>
           <label>
             Happy hour (€)
-            <input inputMode="decimal" value={hh} onChange={(e) => setHh(e.target.value)} onBlur={savePrice} placeholder="ex. 5" />
+            <input inputMode="decimal" value={hh} onChange={(e) => setHh(e.target.value)} placeholder="ex. 5" />
           </label>
         </div>
-        {p.price && <p className="small muted">Saisi le {new Date(p.price.updatedAt).toLocaleDateString("fr-FR")}</p>}
+        <div className="row wrap">
+          <label className="inline-l">
+            Verre
+            <select value={vol} onChange={(e) => setVol(Number(e.target.value))}>
+              <option value={25}>25 cl (demi)</option>
+              <option value={33}>33 cl</option>
+              <option value={50}>50 cl (pinte)</option>
+              <option value={56}>56,8 cl (pinte UK)</option>
+            </select>
+          </label>
+          <button onClick={savePrice}>{p.syncOn ? "Enregistrer et partager" : "Enregistrer"}</button>
+        </div>
+        {priceMsg && <p className="small">{priceMsg}</p>}
+        {p.community && (
+          <p className="small">
+            Communauté : <strong>{fmtPrice(p.community.pint50)}</strong> la pinte
+            {p.community.happy50 != null ? `, ${fmtPrice(p.community.happy50)} en happy hour` : ""} · médiane de{" "}
+            {p.community.n} prix ramenés à 50 cl · dernier le {new Date(p.community.last).toLocaleDateString("fr-FR")}
+          </p>
+        )}
+        {p.price && <p className="small muted">Ta saisie du {new Date(p.price.updatedAt).toLocaleDateString("fr-FR")}</p>}
       </section>
 
       <section>
