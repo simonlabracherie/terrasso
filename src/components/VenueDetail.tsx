@@ -157,7 +157,15 @@ export default function VenueDetail(p: Props) {
         <a href={p.google?.mapsUrl ?? googleMapsSearchUrl(v, p.google?.placeId)} target="_blank" rel="noreferrer">
           Ouvrir dans Google Maps
         </a>
-        <a href={`https://www.openstreetmap.org/${v.id}`} target="_blank" rel="noreferrer">
+        <a
+          href={
+            /^(node|way|relation)\//.test(v.id)
+              ? `https://www.openstreetmap.org/${v.id}`
+              : `https://www.openstreetmap.org/?mlat=${v.lat}&mlon=${v.lng}#map=19/${v.lat}/${v.lng}`
+          }
+          target="_blank"
+          rel="noreferrer"
+        >
           Fiche OSM
         </a>
         {v.website && (

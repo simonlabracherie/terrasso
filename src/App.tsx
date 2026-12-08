@@ -4,7 +4,7 @@ import WeatherStrip from "./components/WeatherStrip";
 import VenueDetail from "./components/VenueDetail";
 import ListsPanel from "./components/ListsPanel";
 import { fmtDuration, fmtPrice, sunLabel } from "./components/format";
-import { BBox, KIND_LABEL, expandBBox, fetchVenues } from "./lib/overpass";
+import { BBox, KIND_LABEL, expandBBox } from "./lib/overpass";
 import { ShadowEngine, sunTimes } from "./lib/sun";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
 import { cachedRating, fetchGoogleRating } from "./lib/google";
@@ -75,10 +75,11 @@ export default function App() {
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; nonce: number } | null>(null);
   const [google, setGoogle] = useState<Record<string, GoogleRating>>({});
 
-  /* ---------- Établissements OSM par cellules (les bâtiments viennent des tuiles 3D de la carte) ---------- */
+  /* ---------- Établissements et bâtiments : lus dans les tuiles vectorielles de la carte (aucune requête dédiée).
+     Seules les terrasses Ville de Paris sont téléchargées, par cellules de 0,01°. ---------- */
   const loadView = useCallback(async (m: MapMove) => {
     if (m.zoom < MIN_ZOOM_LOAD) {
-      setStatus("Zoome davantage pour charger les bars et restaurants.");
+      setStatus("Zoome davantage pour afficher les bars et restaurants.");
       return;
     }
     const missing = cellsFor(m.bbox).filter(({ i, j }) => !loadedCells.current.has(cellKey(i, j)));
@@ -90,7 +91,7 @@ export default function App() {
     const ac = new AbortController();
     abortRef.current = ac;
     setLoading(true);
-    setStatus("Chargement des établissements…");
+    setStatus("Chargement des terrasses Ville de Paris…");
     try {
       const box: BBox = {
         south: Math.min(...missing.map((x) => x.i)) * CELL,
@@ -98,28 +99,17 @@ export default function App() {
         west: Math.min(...missing.map((x) => x.j)) * CELL,
         east: (Math.max(...missing.map((x) => x.j)) + 1) * CELL,
       };
-      const vs = await fetchVenues(box, ac.signal);
-      setVenues((prev) => {
-        const next = new Map(prev);
-        vs.forEach((v) => next.set(v.id, v));
-        return next;
-      });
+      const ts = await fetchParisTerraces(box, ac.signal);
+      if (ts.length)
+        setTerraces((prev) => {
+          const next = new Map(prev);
+          ts.forEach((t) => next.set(t.id, t));
+          return next;
+        });
       missing.forEach(({ i, j }) => loadedCells.current.add(cellKey(i, j)));
       setStatus("");
-      try {
-        const ts = await fetchParisTerraces(box, ac.signal);
-        if (ts.length)
-          setTerraces((prev) => {
-            const next = new Map(prev);
-            ts.forEach((t) => next.set(t.id, t));
-            return next;
-          });
-      } catch (e) {
-        if ((e as Error).name === "AbortError") throw e;
-        setStatus(`Terrasses Ville de Paris indisponibles (${(e as Error).message}).`);
-      }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setStatus(`Erreur Overpass : ${(e as Error).message}. Déplace la carte pour réessayer.`);
+      if ((e as Error).name !== "AbortError") setStatus(`Terrasses Ville de Paris indisponibles (${(e as Error).message}).`);
     } finally {
       if (abortRef.current === ac) setLoading(false);
     }
@@ -127,6 +117,19 @@ export default function App() {
 
   const onBuildings = useCallback((bs: Building[]) => {
     setBuildings(new Map(bs.map((b) => [b.id, b])));
+  }, []);
+
+  const onVenues = useCallback((vs: Venue[]) => {
+    setVenues((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const v of vs)
+        if (!next.has(v.id)) {
+          next.set(v.id, v);
+          changed = true;
+        }
+      return changed ? next : prev;
+    });
   }, []);
 
   const onMove = useCallback(
@@ -596,6 +599,7 @@ export default function App() {
           pitch3d={pitch3d}
           defaultHeight={data.settings.defaultBuildingHeight}
           onBuildings={onBuildings}
+          onVenues={onVenues}
           flyTo={flyTo}
           onSelect={setSelectedId}
           onMove={onMove}

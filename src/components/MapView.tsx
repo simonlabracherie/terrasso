@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl, { GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { Building, SavedListItem, SunInfo, Venue } from "../lib/types";
+import type { Building, Kind, SavedListItem, SunInfo, Venue } from "../lib/types";
 import type { BBox } from "../lib/overpass";
 import { sunPosition } from "../lib/sun";
 
@@ -28,6 +28,7 @@ interface Props {
   onSelect: (id: string) => void;
   onMove: (m: MapMove) => void;
   onBuildings: (b: Building[]) => void;
+  onVenues: (v: Venue[]) => void;
 }
 
 /** Style vectoriel gratuit, sans clé : OpenFreeMap (schéma OpenMapTiles, couche "building" avec render_height). */
@@ -36,6 +37,22 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 export const BUILDINGS_MIN_ZOOM = 14;
 /** OpenMapTiles met 5 m quand OSM ne donne ni hauteur ni étages : on remplace par notre hauteur par défaut. */
 const OMT_DEFAULT_HEIGHT = 5;
+
+/** Correspondance des sous-classes POI OpenMapTiles vers nos catégories. */
+const POI_KIND: Record<string, Kind> = {
+  bar: "bar",
+  pub: "pub",
+  restaurant: "restaurant",
+  cafe: "cafe",
+  fast_food: "fast_food",
+  biergarten: "biergarten",
+  food_court: "fast_food",
+};
+
+/** Identifiant stable sans id OSM : nom + position arrondie (~10 m). */
+export function poiId(name: string, lat: number, lng: number) {
+  return `poi/${name.toLowerCase().replace(/\s+/g, " ").trim()}@${lat.toFixed(4)},${lng.toFixed(4)}`;
+}
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
@@ -135,6 +152,22 @@ export default function MapView(p: Props) {
       cb.current.onBuildings(out);
     };
 
+    const readVenues = () => {
+      const src = vectorSource.current;
+      if (!src || m.getZoom() < BUILDINGS_MIN_ZOOM) return;
+      const out: Venue[] = [];
+      for (const f of m.querySourceFeatures(src, { sourceLayer: "poi" })) {
+        if (f.geometry.type !== "Point") continue;
+        const pr = f.properties as Record<string, unknown>;
+        const kind = POI_KIND[String(pr.subclass ?? "")] ?? POI_KIND[String(pr.class ?? "")];
+        const name = (pr["name:fr"] ?? pr.name ?? pr["name:latin"]) as string | undefined;
+        if (!kind || !name) continue;
+        const [lng, lat] = (f.geometry as GeoJSON.Point).coordinates;
+        out.push({ id: poiId(name, lat, lng), name, kind, lat, lng, outdoorSeating: null });
+      }
+      if (out.length) cb.current.onVenues(out);
+    };
+
     m.on("load", () => {
       const style = m.getStyle();
       vectorSource.current = Object.entries(style.sources).find(([, s]) => s.type === "vector")?.[0] ?? null;
@@ -228,9 +261,13 @@ export default function MapView(p: Props) {
       setReady(true);
       emit();
       readBuildings();
+      readVenues();
     });
     m.on("moveend", emit);
-    m.on("idle", readBuildings);
+    m.on("idle", () => {
+      readBuildings();
+      readVenues();
+    });
     return () => {
       m.remove();
       map.current = null;
