@@ -12,17 +12,18 @@ import { distanceM } from "./lib/geo";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Venue } from "./lib/types";
 
-const CELL = 0.01; // ~1,1 km × 0,75 km à Paris
+const CELL = 0.01; // établissements : ~1,1 km × 0,75 km à Paris
+const BCELL = 0.003; // bâtiments : ~330 m × 220 m, petites requêtes pour ne pas saturer Overpass
 const MIN_ZOOM_LOAD = 15;
 const MAX_SUN_COMPUTE = 400;
 const ALL_KINDS: Kind[] = ["bar", "pub", "restaurant", "cafe", "biergarten", "fast_food"];
 
 const cellKey = (i: number, j: number) => `${i}:${j}`;
 
-function cellsFor(b: BBox) {
+function cellsFor(b: BBox, size = CELL) {
   const out: { i: number; j: number }[] = [];
-  for (let i = Math.floor(b.south / CELL); i <= Math.floor(b.north / CELL); i++)
-    for (let j = Math.floor(b.west / CELL); j <= Math.floor(b.east / CELL); j++) out.push({ i, j });
+  for (let i = Math.floor(b.south / size); i <= Math.floor(b.north / size); i++)
+    for (let j = Math.floor(b.west / size); j <= Math.floor(b.east / size); j++) out.push({ i, j });
   return out;
 }
 
@@ -40,6 +41,7 @@ export default function App() {
   const [venues, setVenues] = useState<Map<string, Venue>>(new Map());
   const [buildings, setBuildings] = useState<Map<string, Building>>(new Map());
   const loadedCells = useRef(new Set<string>());
+  const loadedBCells = useRef(new Set<string>());
   const [view, setView] = useState<MapMove | null>(null);
   const [status, setStatus] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -79,33 +81,47 @@ export default function App() {
         return;
       }
       const missing = cellsFor(m.bbox).filter(({ i, j }) => !loadedCells.current.has(cellKey(i, j)));
-      if (missing.length === 0) return;
-      const box: BBox = {
-        south: Math.min(...missing.map((c) => c.i)) * CELL,
-        north: (Math.max(...missing.map((c) => c.i)) + 1) * CELL,
-        west: Math.min(...missing.map((c) => c.j)) * CELL,
-        east: (Math.max(...missing.map((c) => c.j)) + 1) * CELL,
-      };
+      // Bâtiments : la vue + 150 m de marge (les ombres viennent aussi d'à côté), cellules les plus proches d'abord.
+      const c = m.center;
+      const bMissing = cellsFor(expandBBox(m.bbox, 150), BCELL)
+        .filter(({ i, j }) => !loadedBCells.current.has(cellKey(i, j)))
+        .sort((a, b) => Math.hypot((a.i + 0.5) * BCELL - c.lat, (a.j + 0.5) * BCELL - c.lng) - Math.hypot((b.i + 0.5) * BCELL - c.lat, (b.j + 0.5) * BCELL - c.lng));
+      if (missing.length === 0 && bMissing.length === 0) return;
+
       abortRef.current?.abort();
       const ac = new AbortController();
       abortRef.current = ac;
       setLoading(true);
-      setStatus("Chargement des établissements…");
       try {
-        const vs = await fetchVenues(box, ac.signal);
-        setVenues((prev) => {
-          const next = new Map(prev);
-          vs.forEach((v) => next.set(v.id, v));
-          return next;
-        });
-        setStatus(`${vs.length} établissements. Chargement des bâtiments…`);
-        const bs = await fetchBuildings(expandBBox(box, 250), ac.signal, data.settings.defaultBuildingHeight);
-        setBuildings((prev) => {
-          const next = new Map(prev);
-          bs.forEach((b) => next.set(b.id, b));
-          return next;
-        });
-        missing.forEach(({ i, j }) => loadedCells.current.add(cellKey(i, j)));
+        if (missing.length) {
+          setStatus("Chargement des établissements…");
+          const box: BBox = {
+            south: Math.min(...missing.map((x) => x.i)) * CELL,
+            north: (Math.max(...missing.map((x) => x.i)) + 1) * CELL,
+            west: Math.min(...missing.map((x) => x.j)) * CELL,
+            east: (Math.max(...missing.map((x) => x.j)) + 1) * CELL,
+          };
+          const vs = await fetchVenues(box, ac.signal);
+          setVenues((prev) => {
+            const next = new Map(prev);
+            vs.forEach((v) => next.set(v.id, v));
+            return next;
+          });
+          missing.forEach(({ i, j }) => loadedCells.current.add(cellKey(i, j)));
+        }
+        let done = 0;
+        for (const { i, j } of bMissing) {
+          setStatus(`Bâtiments ${done + 1}/${bMissing.length}…`);
+          const box: BBox = { south: i * BCELL, north: (i + 1) * BCELL, west: j * BCELL, east: (j + 1) * BCELL };
+          const bs = await fetchBuildings(box, ac.signal, data.settings.defaultBuildingHeight);
+          setBuildings((prev) => {
+            const next = new Map(prev);
+            bs.forEach((b) => next.set(b.id, b));
+            return next;
+          });
+          loadedBCells.current.add(cellKey(i, j));
+          done++;
+        }
         setStatus("");
       } catch (e) {
         if ((e as Error).name !== "AbortError") setStatus(`Erreur Overpass : ${(e as Error).message}. Déplace la carte pour réessayer.`);
@@ -336,6 +352,13 @@ export default function App() {
           </div>
         </div>
 
+        {(loading || status) && (
+          <p className="status small">
+            {loading && <span className="spinner" aria-hidden />}
+            {status}
+          </p>
+        )}
+
         {selected ? (
           <VenueDetail
             key={selected.id}
@@ -426,10 +449,7 @@ export default function App() {
               )}
             </div>
 
-            <p className="status small">
-              {loading && <span className="spinner" aria-hidden />}
-              {status || `${sorted.length} résultats · ${venues.size} lieux et ${buildings.size} bâtiments chargés`}
-            </p>
+            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux et {buildings.size} bâtiments chargés</p>
 
             <ul className="results">
               {sorted.slice(0, 200).map((v) => {

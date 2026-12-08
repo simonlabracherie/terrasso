@@ -51,7 +51,7 @@ export default function VenueDetail(p: Props) {
       </p>
 
       <div className={`sunbox ${p.sun?.state ?? "unknown"}`}>
-        <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments non chargés"}</strong>
+        <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments en cours de chargement…"}</strong>
         {p.cloud != null && <span> · nuages {Math.round(p.cloud)} %</span>}
         <div className="small">
           Terrasse OSM : {v.outdoorSeating === true ? "oui" : v.outdoorSeating === false ? "non" : "non renseigné"}

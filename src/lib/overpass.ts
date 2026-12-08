@@ -131,7 +131,7 @@ export async function fetchBuildings(
   signal?: AbortSignal,
   defaultHeight = DEFAULT_BUILDING_HEIGHT,
 ): Promise<Building[]> {
-  const q = `[out:json][timeout:40];
+  const q = `[out:json][timeout:60];
 (
   way["building"](${bboxStr(b)});
   relation["building"]["type"="multipolygon"](${bboxStr(b)});
