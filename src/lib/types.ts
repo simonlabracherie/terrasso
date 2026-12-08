@@ -1,4 +1,5 @@
-export type Kind = "bar" | "pub" | "restaurant" | "cafe" | "biergarten" | "fast_food";
+/** "other" : établissement connu seulement par son autorisation de terrasse (enseigne Ville de Paris). */
+export type Kind = "bar" | "pub" | "restaurant" | "cafe" | "biergarten" | "fast_food" | "other";
 
 export interface Venue {
   /** Identifiant OSM stable, ex. "node/123456" */

@@ -34,13 +34,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * renvoie souvent une page HTML ou XML, que res.json() transforme en erreur illisible
  * (Safari : « The string did not match the expected pattern »).
  */
-async function runQuery(query: string, signal?: AbortSignal): Promise<any> {
+async function runQuery(query: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<any> {
   const errors: string[] = [];
   for (const url of ENDPOINTS) {
     const host = new URL(url).host;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: query }), signal });
+        const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: query }), signal, headers });
         const text = await res.text();
         if (res.status === 429 || res.status === 504) {
           errors.push(`${host} ${res.status === 429 ? "trop de requêtes" : "délai dépassé"}`);
@@ -118,11 +118,15 @@ function toVenue(el: any): Venue | null {
   };
 }
 
-export async function fetchVenues(b: BBox, signal?: AbortSignal): Promise<Venue[]> {
-  const q = `[out:json][timeout:25];
+export async function fetchVenues(
+  b: BBox,
+  signal?: AbortSignal,
+  opts: { timeoutSec?: number; headers?: Record<string, string> } = {},
+): Promise<Venue[]> {
+  const q = `[out:json][timeout:${opts.timeoutSec ?? 25}];
 nwr["amenity"~"^(${KINDS.join("|")})$"]["name"](${bboxStr(b)});
 out center tags;`;
-  const json = await runQuery(q, signal);
+  const json = await runQuery(q, signal, opts.headers);
   return (json.elements ?? []).map(toVenue).filter(Boolean) as Venue[];
 }
 
@@ -167,4 +171,5 @@ export const KIND_LABEL: Record<Kind, string> = {
   cafe: "Café",
   biergarten: "Biergarten",
   fast_food: "Rapide",
+  other: "Autre",
 };

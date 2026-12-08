@@ -16,6 +16,12 @@ npm run build      # typecheck + bundle de prod dans dist/
 Aucune clé n'est nécessaire pour la carte, les établissements, le soleil, la météo et les hauteurs IGN. Le partage des prix demande un projet Supabase gratuit : voir `docs/BACKEND.md`. Une clé Google Maps est
 optionnelle (notes Google), à saisir dans « Listes et réglages ».
 
+## Serveur nocturne
+
+`npm run data:paris` précalcule tout Paris (lieux, terrasses, hauteurs IGN, soleil sur 3 jours) dans
+`public/data/paris/`. En production, `.github/workflows/nightly.yml` le fait chaque nuit et publie l'app sur
+GitHub Pages : voir `docs/NIGHTLY.md`. Sans ces fichiers, l'app calcule tout dans le navigateur.
+
 ## Ce que fait le MVP
 
 | Fonction | Source | Où dans le code |

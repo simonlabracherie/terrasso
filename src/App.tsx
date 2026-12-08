@@ -3,7 +3,7 @@ import MapView, { BUILDINGS_MIN_ZOOM, MapMove } from "./components/MapView";
 import WeatherStrip from "./components/WeatherStrip";
 import VenueDetail from "./components/VenueDetail";
 import ListsPanel from "./components/ListsPanel";
-import { fmtDuration, fmtPrice, sunLabel } from "./components/format";
+import { fmtPrice, sunLabel } from "./components/format";
 import { BBox, KIND_LABEL, expandBBox } from "./lib/overpass";
 import { ShadowEngine, Timeline, computeTimeline, infoFromTimeline, sunTimes } from "./lib/sun";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
@@ -11,6 +11,7 @@ import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
 import { PARIS_BOUNDS, fetchParisTerraces, matchTerraces } from "./lib/parisTerraces";
 import { exposureInfo, sunProbability, sunScore } from "./lib/exposure";
+import { DATASET_VERSION, decodeTimeline, samplesFromRing, type SunFile, type VenuesFile } from "./lib/dataset";
 import { fetchBdTopo, inFrance } from "./lib/bdtopo";
 import type { Observation } from "./lib/validation";
 import {
@@ -34,8 +35,17 @@ const BDCELL = 0.005; // cellules BD TOPO : ~550 m × 370 m à Paris, une requê
 const BD_MIN_ZOOM = 15;
 const BD_CONCURRENCY = 3;
 const SHADOW_MIN_ZOOM = 15;
+/** Données précalculées par le serveur nocturne (scripts/build-paris.ts), servies avec l'app. */
+const DATA_BASE = `${import.meta.env.BASE_URL}data/paris/`;
+
+interface StaticData {
+  file: VenuesFile;
+  ids: Set<string>;
+  terraces: Map<string, Terrace[]>;
+  shapes: Map<string, TerraceShape>;
+}
 const MAX_SUN_COMPUTE = 400;
-const ALL_KINDS: Kind[] = ["bar", "pub", "restaurant", "cafe", "biergarten", "fast_food"];
+const ALL_KINDS: Kind[] = ["bar", "pub", "restaurant", "cafe", "biergarten", "fast_food", "other"];
 
 const cellKey = (i: number, j: number) => `${i}:${j}`;
 
@@ -60,6 +70,47 @@ export default function App() {
   const [venues, setVenues] = useState<Map<string, Venue>>(new Map());
   const [buildings, setBuildings] = useState<Map<string, Building>>(new Map());
   const [terraces, setTerraces] = useState<Map<string, Terrace>>(new Map());
+
+  // Données du serveur nocturne : lieux, terrasses, et journées de soleil des prochains jours.
+  const [staticData, setStaticData] = useState<StaticData | null>(null);
+  const staticRef = useRef<StaticData | null>(null);
+  const [staticSun, setStaticSun] = useState<Map<string, Map<string, Timeline>>>(new Map());
+  useEffect(() => {
+    fetch(`${DATA_BASE}venues.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((f: VenuesFile | null) => {
+        if (!f || f.version !== DATASET_VERSION || !Array.isArray(f.venues)) return;
+        const ids = new Set<string>();
+        const tmap = new Map<string, Terrace[]>();
+        const shapes = new Map<string, TerraceShape>();
+        const vs: Venue[] = [];
+        for (const { terraces: ts, ...v } of f.venues) {
+          ids.add(v.id);
+          vs.push(v);
+          tmap.set(
+            v.id,
+            ts.map((t, k) => {
+              const id = `${v.id}#${k}`;
+              shapes.set(id, { ring: t.ring, samples: samplesFromRing(t.ring) });
+              const lat = (t.ring[0][0] + t.ring[2][0]) / 2;
+              const lng = (t.ring[0][1] + t.ring[2][1]) / 2;
+              return { ...t, id, lat, lng };
+            }),
+          );
+        }
+        const sd = { file: f, ids, terraces: tmap, shapes };
+        staticRef.current = sd;
+        // Les lieux du serveur remplacent ceux lus dans les tuiles sur sa zone (identifiants OSM stables).
+        setVenues((prev) => {
+          const next = new Map<string, Venue>();
+          for (const [id, v] of prev) if (!(id.startsWith("poi/") && inBBox(v, f.bounds))) next.set(id, v);
+          for (const v of vs) next.set(v.id, v);
+          return next;
+        });
+        setStaticData(sd);
+      })
+      .catch(() => undefined); // pas de données serveur : tout est calculé dans le navigateur
+  }, []);
   // Bâtiments IGN BD TOPO (hauteurs mesurées) ; les tuiles servent de repli hors des cellules chargées.
   const [bdBuildings, setBdBuildings] = useState<Map<string, Building>>(new Map());
   const bdCells = useRef(new Set<string>());
@@ -110,7 +161,12 @@ export default function App() {
       setStatus("Zoome davantage pour afficher les bars et restaurants.");
       return;
     }
-    const missing = cellsFor(m.bbox).filter(({ i, j }) => !loadedCells.current.has(cellKey(i, j)));
+    const sd = staticRef.current;
+    const missing = cellsFor(m.bbox).filter(
+      ({ i, j }) =>
+        !loadedCells.current.has(cellKey(i, j)) &&
+        !(sd && inBBox({ lat: (i + 0.5) * CELL, lng: (j + 0.5) * CELL }, sd.file.bounds)),
+    );
     if (missing.length === 0) {
       setStatus("");
       return;
@@ -150,6 +206,8 @@ export default function App() {
   const loadBdTopo = useCallback(
     (m: MapMove) => {
       if (m.zoom < BD_MIN_ZOOM || bdError || !inFrance(m.bbox)) return;
+      const sd = staticRef.current;
+      if (sd && sd.file.days.includes(localDateStr(new Date())) && inBBox(m.center, sd.file.bounds)) return;
       const want = cellsFor(expandBBox(m.bbox, 150), BDCELL)
         .filter(({ i, j }) => !bdCells.current.has(cellKey(i, j)) && !bdInFlight.current.has(cellKey(i, j)))
         .sort(
@@ -191,11 +249,12 @@ export default function App() {
   const bdCellOf = (lat: number, lng: number) => cellKey(Math.floor(lat / BDCELL), Math.floor(lng / BDCELL));
 
   const onVenues = useCallback((vs: Venue[]) => {
+    const sd = staticRef.current;
     setVenues((prev) => {
       let changed = false;
       const next = new Map(prev);
       for (const v of vs)
-        if (!next.has(v.id)) {
+        if (!next.has(v.id) && !(sd && inBBox(v, sd.file.bounds))) {
           next.set(v.id, v);
           changed = true;
         }
@@ -332,7 +391,13 @@ export default function App() {
 
   /* ---------- Terrasses Ville de Paris ---------- */
   const allTerraces = useMemo(() => [...terraces.values()], [terraces]);
-  const terracesByVenue = useMemo(() => matchTerraces(allTerraces, allVenues), [allTerraces, allVenues]);
+  const terracesByVenue = useMemo(() => {
+    const sd = staticData;
+    const dyn = sd ? allTerraces.filter((t) => !inBBox(t, sd.file.bounds)) : allTerraces;
+    const out = matchTerraces(dyn, sd ? allVenues.filter((v) => !sd.ids.has(v.id)) : allVenues);
+    if (sd) for (const [id, ts] of sd.terraces) out.set(id, ts);
+    return out;
+  }, [allTerraces, allVenues, staticData]);
   const openTerraces = useCallback((id: string) => (terracesByVenue.get(id) ?? []).filter((t) => !t.closed), [terracesByVenue]);
 
   /**
@@ -355,6 +420,8 @@ export default function App() {
   const shapeCache = useMemo(() => new Map<string, TerraceShape>(), [engine]);
   const shapeOf = useCallback(
     (t: Terrace): TerraceShape | null => {
+      const st = staticData?.shapes.get(t.id);
+      if (st) return st;
       if (!engine) return null;
       let sh = shapeCache.get(t.id);
       if (!sh) {
@@ -363,7 +430,7 @@ export default function App() {
       }
       return sh;
     },
-    [engine, shapeCache],
+    [engine, shapeCache, staticData],
   );
 
   const samplesOf = useCallback(
@@ -378,13 +445,31 @@ export default function App() {
   const timelines = useRef(new Map<string, { key: string; tl: Timeline }>());
   const [tlVersion, setTlVersion] = useState(0);
   const dayKey = localDateStr(time);
+
+  // Journées du serveur pour le jour choisi (si ce jour fait partie des jours précalculés).
+  useEffect(() => {
+    if (!staticData || !staticData.file.days.includes(dayKey) || staticSun.has(dayKey)) return;
+    fetch(`${DATA_BASE}sun-${dayKey}.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((f: SunFile | null) => {
+        if (!f || f.version !== DATASET_VERSION) return;
+        const m = new Map<string, Timeline>();
+        for (const [id, enc] of Object.entries(f.venues)) m.set(id, decodeTimeline(enc, f.stepMin));
+        setStaticSun((prev) => new Map(prev).set(dayKey, m));
+      })
+      .catch(() => undefined);
+  }, [staticData, dayKey, staticSun]);
+  const daySun = staticSun.get(dayKey);
+
+  /** Journée d'un lieu : serveur si disponible, sinon calcul local (éventuellement d'un autre moteur, le temps du recalcul). */
+  const timelineFor = (id: string): Timeline | undefined => daySun?.get(id) ?? timelines.current.get(id)?.tl;
   const [computing, setComputing] = useState(0);
   useEffect(() => {
     if (!engine || !view) return;
     const eid = engineId.current;
     const c = view.center;
     const queue = viewVenues
-      .filter((v) => timelines.current.get(v.id)?.key !== `${eid}|${dayKey}`)
+      .filter((v) => !daySun?.has(v.id) && timelines.current.get(v.id)?.key !== `${eid}|${dayKey}`)
       .sort((a, b) => distanceM(c.lat, c.lng, a.lat, a.lng) - distanceM(c.lat, c.lng, b.lat, b.lng))
       .slice(0, MAX_SUN_COMPUTE);
     if (!queue.length) return;
@@ -408,35 +493,35 @@ export default function App() {
       clearTimeout(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, viewVenues, dayKey, samplesOf]);
+  }, [engine, viewVenues, dayKey, samplesOf, daySun]);
 
   // Météo heure par heure → probabilité que le soleil perce (durée d'ensoleillement / 3600).
   const prob = useMemo(() => sunProbability(weather, live), [weather, live]);
 
   const sunFor = useCallback(
     (v: Venue): SunInfo | undefined => {
-      let e = timelines.current.get(v.id);
-      if (!e) {
+      let tl = timelineFor(v.id);
+      if (!tl) {
         if (!engine) return undefined;
-        e = { key: `${engineId.current}|${dayKey}`, tl: computeTimeline(engine, samplesOf(v), time) };
-        timelines.current.set(v.id, e);
+        tl = computeTimeline(engine, samplesOf(v), time);
+        timelines.current.set(v.id, { key: `${engineId.current}|${dayKey}`, tl });
       }
-      return exposureInfo(e.tl, time, prob, infoFromTimeline(e.tl, time));
+      return exposureInfo(tl, time, prob, infoFromTimeline(tl, time));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [engine, samplesOf, time, dayKey, tlVersion, prob],
+    [engine, samplesOf, time, dayKey, tlVersion, prob, daySun],
   );
 
   // Lecture des journées croisée avec la météo : instantané quand on bouge le curseur.
   const sun = useMemo(() => {
     const out = new Map<string, SunInfo>();
     for (const v of viewVenues) {
-      const e = timelines.current.get(v.id);
-      if (e) out.set(v.id, exposureInfo(e.tl, time, prob, infoFromTimeline(e.tl, time)));
+      const tl = timelineFor(v.id);
+      if (tl) out.set(v.id, exposureInfo(tl, time, prob, infoFromTimeline(tl, time)));
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewVenues, time, tlVersion, prob]);
+  }, [viewVenues, time, tlVersion, prob, daySun]);
 
   const terraceShapes = useMemo(() => {
     if (!engine || !view || view.zoom < 15.5) return [];
@@ -558,7 +643,7 @@ export default function App() {
       sunShare: info?.sunShare,
       observed,
       cloud: cloud ?? undefined,
-      heightSource: bdCells.current.has(bdCellOf(v.lat, v.lng)) ? "bdtopo" : engine ? "tiles" : "unknown",
+      heightSource: daySun?.has(v.id) ? "server" : bdCells.current.has(bdCellOf(v.lat, v.lng)) ? "bdtopo" : engine ? "tiles" : "unknown",
       terraceSource: ts.length ? "paris" : "point",
       defaultHeight: data.settings.defaultBuildingHeight,
     };
@@ -780,7 +865,9 @@ export default function App() {
               )}
             </div>
 
-            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux · {engineInput.length} bâtiments · hauteurs {bdBuildings.size ? "IGN BD TOPO" : bdError ? `des tuiles (IGN indisponible : ${bdError})` : "des tuiles"}
+            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux {daySun && view && staticData && inBBox(view.center, staticData.file.bounds)
+                ? ` · soleil précalculé par le serveur (IGN BD TOPO), données du ${new Date(staticData.file.generatedAt).toLocaleDateString("fr-FR")}`
+                : ` · ${engineInput.length} bâtiments · hauteurs ${bdBuildings.size ? "IGN BD TOPO" : bdError ? `des tuiles (IGN indisponible : ${bdError})` : "des tuiles"}`}
               {computing > 0 && ` · calcul du soleil (${computing} restants)`}</p>
 
             <ul className="results">
@@ -839,9 +926,9 @@ export default function App() {
               </p>
             )}
             <p className="small muted pad">
-              Ombres calculées sur les bâtiments OpenStreetMap (tuiles OpenFreeMap) ; hauteur par défaut {data.settings.defaultBuildingHeight} m
-              si non renseignée. Les arbres et auvents ne sont pas pris en compte. Prochain changement calculé sur{" "}
-              {fmtDuration(240)}.
+              Ombres calculées sur les hauteurs IGN BD TOPO (repli : tuiles OpenFreeMap, {data.settings.defaultBuildingHeight} m par
+              défaut). Arbres et auvents non pris en compte. Données : © OpenStreetMap et Ville de Paris (ODbL), IGN BD TOPO
+              (Licence Ouverte), Open-Meteo.
             </p>
           </>
         )}

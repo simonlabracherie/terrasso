@@ -16,7 +16,7 @@ export interface Observation {
   sunShare?: number; // part de terrasse au soleil prédite (0-1)
   observed: "sun" | "partial" | "shade";
   cloud?: number; // % nuages au moment de l'observation
-  heightSource: "bdtopo" | "tiles" | "mixed" | "unknown";
+  heightSource: "server" | "bdtopo" | "tiles" | "mixed" | "unknown";
   terraceSource: "paris" | "point";
   defaultHeight: number;
   note?: string;
