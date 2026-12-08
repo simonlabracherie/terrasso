@@ -113,7 +113,7 @@ export default function ListsPanel(p: Props) {
             onChange={(e) => p.onSettings({ defaultBuildingHeight: Number(e.target.value) })}
           />
         </label>
-        <p className="small muted">S'applique aux prochaines zones chargées.</p>
+        <p className="small muted">Pour les immeubles dont OpenStreetMap ne connaît ni la hauteur ni les étages.</p>
         <button
           onClick={async () => {
             try {

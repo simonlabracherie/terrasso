@@ -8,6 +8,7 @@ interface Props {
   venue: Venue;
   sun?: SunInfo;
   cloud: number | null;
+  verdict?: string | null;
   isFavorite: boolean;
   price?: BeerPrice;
   myRating?: number;
@@ -51,8 +52,9 @@ export default function VenueDetail(p: Props) {
       </p>
 
       <div className={`sunbox ${p.sun?.state ?? "unknown"}`}>
-        <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments en cours de chargement…"}</strong>
+        <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments en cours de chargement (zoome si besoin)…"}</strong>
         {p.cloud != null && <span> · nuages {Math.round(p.cloud)} %</span>}
+        {p.verdict && <div className="verdict">{p.verdict}</div>}
         <div className="small">
           Terrasse OSM : {v.outdoorSeating === true ? "oui" : v.outdoorSeating === false ? "non" : "non renseigné"}
         </div>

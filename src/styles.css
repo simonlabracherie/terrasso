@@ -93,3 +93,20 @@ h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 600;
   .side { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* Carte MapLibre */
+.maplibregl-ctrl-attrib { font-size: 11px; }
+
+/* Météo en direct */
+.wx { margin: 8px 16px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+.wx-now { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wx-temp { font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1; }
+.live { margin-left: auto; font-size: 11px; font-weight: 700; color: #fff; background: #e8251a; border-radius: 999px; padding: 2px 8px; }
+.wx-hours { display: flex; gap: 4px; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 2px; }
+.wx-h { flex: none; scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; gap: 2px; border-radius: 10px; padding: 4px 6px; min-width: 44px; min-height: 0; border-color: transparent; background: transparent; }
+.wx-h.on { border-color: var(--sun); background: var(--sun-soft); }
+.wx-bar { width: 8px; height: 26px; border-radius: 4px; background: light-dark(#f1eee6, #2a2f39); display: flex; align-items: flex-end; overflow: hidden; }
+.wx-bar > span { width: 100%; background: #9aa3ad; border-radius: 4px; }
+.wx-bar > span.wet { background: #3d7be0; }
+.tiny { font-size: 11px; }
+.verdict { margin-top: 4px; font-weight: 600; }

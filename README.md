@@ -21,15 +21,16 @@ optionnelle (notes Google), à saisir dans « Listes et réglages ».
 | Fonction | Source | Où dans le code |
 |---|---|---|
 | Établissements (bar, pub, café, restaurant, biergarten, rapide) | OpenStreetMap via Overpass | `src/lib/overpass.ts` |
-| Ombres des bâtiments, « au soleil encore X min » | suncalc + empreintes OSM extrudées | `src/lib/sun.ts` |
-| Nuages | Open-Meteo | `src/lib/weather.ts` |
+| Carte 3D, bâtiments en relief éclairés selon le soleil | MapLibre GL + tuiles OpenFreeMap (sans clé) | `src/components/MapView.tsx` |
+| Ombres des bâtiments, « au soleil encore X min » | suncalc + bâtiments lus dans les tuiles vectorielles (`render_height`) | `src/lib/sun.ts` |
+| Météo en direct (temp., ressenti, nuages, vent, pluie) + prévisions horaires cliquables | Open-Meteo, rafraîchie toutes les 10 min | `src/lib/weather.ts`, `src/components/WeatherStrip.tsx` |
 | Curseur heure / date pour planifier | local | `src/App.tsx` |
 | Favoris, prix de la pinte (normal + happy hour), ma note | `localStorage` | `src/lib/storage.ts` |
 | Import des listes Google Maps (Takeout CSV + `Saved Places.json`) et filtre par liste | fichiers utilisateur | `src/lib/takeout.ts` |
 | Notes Google (à la demande) | Maps JS API, classe `Place` | `src/lib/google.ts` |
 | Tri : soleil, prix de la pinte, note, distance, nom | local | `src/App.tsx` |
 
-Chargement par cellules de 0,01° dès le zoom 15 : on ne recharge jamais une zone déjà vue.
+Les établissements viennent d'Overpass par cellules de 0,01° (jamais rechargées). Les bâtiments ne coûtent aucune requête : ils sont lus dans les tuiles vectorielles déjà téléchargées pour l'affichage 3D.
 
 ## Importer ses listes Google Maps
 
@@ -43,7 +44,7 @@ pas celles que tu as seulement rejointes.
 
 ## Limites connues
 
-- Hauteur des bâtiments : tag `height` ou `building:levels`, sinon 18 m par défaut (réglable). Arbres, auvents et
+- Hauteur des bâtiments : `render_height` des tuiles OpenMapTiles (issu de `height` ou `building:levels`). Quand OSM n'a rien, OpenMapTiles met 5 m : on remplace par 18 m (réglable). Arbres, auvents et
   parasols ignorés. Obstacles au-delà de 400 m ignorés (soleil très bas).
 - La position OSM d'un établissement est un point, pas la géométrie de la terrasse. Le bâtiment qui contient le point
   est ignoré pour ne pas ombrer sa propre terrasse.

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import MapView, { MapMove } from "./components/MapView";
+import MapView, { BUILDINGS_MIN_ZOOM, MapMove } from "./components/MapView";
+import WeatherStrip from "./components/WeatherStrip";
 import VenueDetail from "./components/VenueDetail";
 import ListsPanel from "./components/ListsPanel";
 import { fmtDuration, fmtPrice, sunLabel } from "./components/format";
-import { BBox, KIND_LABEL, expandBBox, fetchBuildings, fetchVenues } from "./lib/overpass";
+import { BBox, KIND_LABEL, expandBBox, fetchVenues } from "./lib/overpass";
 import { ShadowEngine, sunTimes } from "./lib/sun";
-import { CloudSeries, cloudAt, fetchClouds } from "./lib/weather";
+import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
 import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
 import { distanceM } from "./lib/geo";
@@ -13,8 +14,7 @@ import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Venue } from "./lib/types";
 
 const CELL = 0.01; // établissements : ~1,1 km × 0,75 km à Paris
-const BCELL = 0.003; // bâtiments : ~330 m × 220 m, petites requêtes pour ne pas saturer Overpass
-const MIN_ZOOM_LOAD = 15;
+const MIN_ZOOM_LOAD = BUILDINGS_MIN_ZOOM;
 const MAX_SUN_COMPUTE = 400;
 const ALL_KINDS: Kind[] = ["bar", "pub", "restaurant", "cafe", "biergarten", "fast_food"];
 
@@ -41,7 +41,6 @@ export default function App() {
   const [venues, setVenues] = useState<Map<string, Venue>>(new Map());
   const [buildings, setBuildings] = useState<Map<string, Building>>(new Map());
   const loadedCells = useRef(new Set<string>());
-  const loadedBCells = useRef(new Set<string>());
   const [view, setView] = useState<MapMove | null>(null);
   const [status, setStatus] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -56,8 +55,9 @@ export default function App() {
     return () => clearInterval(id);
   }, [live]);
 
-  const [clouds, setClouds] = useState<CloudSeries | null>(null);
-  const cloudCenter = useRef<{ lat: number; lng: number } | null>(null);
+  const [weather, setWeather] = useState<Weather | null>(null);
+  const weatherCenter = useRef<{ lat: number; lng: number } | null>(null);
+  const [pitch3d, setPitch3d] = useState(true);
 
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<SortKey>("sun");
@@ -73,77 +73,68 @@ export default function App() {
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; nonce: number } | null>(null);
   const [google, setGoogle] = useState<Record<string, GoogleRating>>({});
 
-  /* ---------- Chargement des données OSM par cellules ---------- */
-  const loadView = useCallback(
-    async (m: MapMove) => {
-      if (m.zoom < MIN_ZOOM_LOAD) {
-        setStatus("Zoome davantage pour charger les bars et restaurants.");
-        return;
-      }
-      const missing = cellsFor(m.bbox).filter(({ i, j }) => !loadedCells.current.has(cellKey(i, j)));
-      // Bâtiments : la vue + 150 m de marge (les ombres viennent aussi d'à côté), cellules les plus proches d'abord.
-      const c = m.center;
-      const bMissing = cellsFor(expandBBox(m.bbox, 150), BCELL)
-        .filter(({ i, j }) => !loadedBCells.current.has(cellKey(i, j)))
-        .sort((a, b) => Math.hypot((a.i + 0.5) * BCELL - c.lat, (a.j + 0.5) * BCELL - c.lng) - Math.hypot((b.i + 0.5) * BCELL - c.lat, (b.j + 0.5) * BCELL - c.lng));
-      if (missing.length === 0 && bMissing.length === 0) return;
+  /* ---------- Établissements OSM par cellules (les bâtiments viennent des tuiles 3D de la carte) ---------- */
+  const loadView = useCallback(async (m: MapMove) => {
+    if (m.zoom < MIN_ZOOM_LOAD) {
+      setStatus("Zoome davantage pour charger les bars et restaurants.");
+      return;
+    }
+    const missing = cellsFor(m.bbox).filter(({ i, j }) => !loadedCells.current.has(cellKey(i, j)));
+    if (missing.length === 0) {
+      setStatus("");
+      return;
+    }
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setLoading(true);
+    setStatus("Chargement des établissements…");
+    try {
+      const box: BBox = {
+        south: Math.min(...missing.map((x) => x.i)) * CELL,
+        north: (Math.max(...missing.map((x) => x.i)) + 1) * CELL,
+        west: Math.min(...missing.map((x) => x.j)) * CELL,
+        east: (Math.max(...missing.map((x) => x.j)) + 1) * CELL,
+      };
+      const vs = await fetchVenues(box, ac.signal);
+      setVenues((prev) => {
+        const next = new Map(prev);
+        vs.forEach((v) => next.set(v.id, v));
+        return next;
+      });
+      missing.forEach(({ i, j }) => loadedCells.current.add(cellKey(i, j)));
+      setStatus("");
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setStatus(`Erreur Overpass : ${(e as Error).message}. Déplace la carte pour réessayer.`);
+    } finally {
+      if (abortRef.current === ac) setLoading(false);
+    }
+  }, []);
 
-      abortRef.current?.abort();
-      const ac = new AbortController();
-      abortRef.current = ac;
-      setLoading(true);
-      try {
-        if (missing.length) {
-          setStatus("Chargement des établissements…");
-          const box: BBox = {
-            south: Math.min(...missing.map((x) => x.i)) * CELL,
-            north: (Math.max(...missing.map((x) => x.i)) + 1) * CELL,
-            west: Math.min(...missing.map((x) => x.j)) * CELL,
-            east: (Math.max(...missing.map((x) => x.j)) + 1) * CELL,
-          };
-          const vs = await fetchVenues(box, ac.signal);
-          setVenues((prev) => {
-            const next = new Map(prev);
-            vs.forEach((v) => next.set(v.id, v));
-            return next;
-          });
-          missing.forEach(({ i, j }) => loadedCells.current.add(cellKey(i, j)));
-        }
-        let done = 0;
-        for (const { i, j } of bMissing) {
-          setStatus(`Bâtiments ${done + 1}/${bMissing.length}…`);
-          const box: BBox = { south: i * BCELL, north: (i + 1) * BCELL, west: j * BCELL, east: (j + 1) * BCELL };
-          const bs = await fetchBuildings(box, ac.signal, data.settings.defaultBuildingHeight);
-          setBuildings((prev) => {
-            const next = new Map(prev);
-            bs.forEach((b) => next.set(b.id, b));
-            return next;
-          });
-          loadedBCells.current.add(cellKey(i, j));
-          done++;
-        }
-        setStatus("");
-      } catch (e) {
-        if ((e as Error).name !== "AbortError") setStatus(`Erreur Overpass : ${(e as Error).message}. Déplace la carte pour réessayer.`);
-      } finally {
-        if (abortRef.current === ac) setLoading(false);
-      }
-    },
-    [data.settings.defaultBuildingHeight],
-  );
+  const onBuildings = useCallback((bs: Building[]) => {
+    setBuildings(new Map(bs.map((b) => [b.id, b])));
+  }, []);
 
   const onMove = useCallback(
     (m: MapMove) => {
       setView(m);
       loadView(m);
-      const c = cloudCenter.current;
+      const c = weatherCenter.current;
       if (!c || distanceM(c.lat, c.lng, m.center.lat, m.center.lng) > 5000) {
-        cloudCenter.current = m.center;
-        fetchClouds(m.center.lat, m.center.lng).then(setClouds).catch(() => setClouds(null));
+        weatherCenter.current = m.center;
+        fetchWeather(m.center.lat, m.center.lng).then(setWeather).catch(() => setWeather(null));
       }
     },
     [loadView],
   );
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const c = weatherCenter.current;
+      if (c) fetchWeather(c.lat, c.lng).then(setWeather).catch(() => undefined);
+    }, 10 * 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   /* ---------- Moteur d'ombres ---------- */
   const engine = useMemo(() => {
@@ -195,12 +186,13 @@ export default function App() {
   }, [engine, viewVenues, time, view]);
 
   const shadows = useMemo(() => {
-    if (!engine || !view || !showShadows || view.zoom < 16) return [];
+    if (!engine || !view || !showShadows || view.zoom < 15) return [];
     const b = expandBBox(view.bbox, 100);
     return engine.shadowPolygons(time, (bd) => bd.ring.some(([la, ln]) => inBBox({ lat: la, lng: ln }, b)));
   }, [engine, view, showShadows, time]);
 
-  const cloud = cloudAt(clouds, time);
+  const wx = conditionsAt(weather, time, live);
+  const cloud = wx ? wx.cloud : null;
   const cloudy = cloud != null && cloud >= 70;
 
   /* ---------- Filtres et tri ---------- */
@@ -335,7 +327,9 @@ export default function App() {
             <input type="date" value={localDateStr(time)} onChange={(e) => setDay(e.target.value)} aria-label="Jour" />
             <strong className="clock">{time.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</strong>
             <button className={live ? "chip on" : "chip"} onClick={() => setLive(true)}>Maintenant</button>
-            {cloud != null && <span className="small muted">nuages {Math.round(cloud)} %</span>}
+            <button className={pitch3d ? "chip on" : "chip"} onClick={() => setPitch3d((x) => !x)}>
+              {pitch3d ? "3D" : "2D"}
+            </button>
           </div>
           <input
             type="range"
@@ -352,6 +346,16 @@ export default function App() {
           </div>
         </div>
 
+        <WeatherStrip
+          weather={weather}
+          time={time}
+          live={live}
+          onPick={(d) => {
+            setLive(false);
+            setTime(d);
+          }}
+        />
+
         {(loading || status) && (
           <p className="status small">
             {loading && <span className="spinner" aria-hidden />}
@@ -365,6 +369,7 @@ export default function App() {
             venue={selected}
             sun={sun.get(selected.id) ?? (engine ? engine.info(selected.lat, selected.lng, time, 240, 10) : undefined)}
             cloud={cloud}
+            verdict={terraceVerdict((sun.get(selected.id) ?? undefined)?.state, wx)}
             isFavorite={favorites.has(selected.id)}
             price={data.prices[selected.id]}
             myRating={data.myRatings[selected.id]}
@@ -502,7 +507,7 @@ export default function App() {
               </p>
             )}
             <p className="small muted pad">
-              Ombres calculées sur les bâtiments OpenStreetMap ; hauteur par défaut {data.settings.defaultBuildingHeight} m
+              Ombres calculées sur les bâtiments OpenStreetMap (tuiles OpenFreeMap) ; hauteur par défaut {data.settings.defaultBuildingHeight} m
               si non renseignée. Les arbres et auvents ne sont pas pris en compte. Prochain changement calculé sur{" "}
               {fmtDuration(240)}.
             </p>
@@ -520,6 +525,10 @@ export default function App() {
           shadows={shadows}
           externalPins={externalPins}
           cloudy={cloudy}
+          time={time}
+          pitch3d={pitch3d}
+          defaultHeight={data.settings.defaultBuildingHeight}
+          onBuildings={onBuildings}
           flyTo={flyTo}
           onSelect={setSelectedId}
           onMove={onMove}
