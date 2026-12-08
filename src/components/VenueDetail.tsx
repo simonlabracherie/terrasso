@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BeerPrice, GoogleRating, SavedList, SunInfo, Venue } from "../lib/types";
+import type { BeerPrice, GoogleRating, SavedList, SunInfo, Terrace, Venue } from "../lib/types";
 import { KIND_LABEL } from "../lib/overpass";
 import { googleMapsSearchUrl } from "../lib/google";
 import { sunLabel } from "./format";
@@ -9,6 +9,7 @@ interface Props {
   sun?: SunInfo;
   cloud: number | null;
   verdict?: string | null;
+  terraces: { t: Terrace; share?: number }[];
   isFavorite: boolean;
   price?: BeerPrice;
   myRating?: number;
@@ -54,11 +55,35 @@ export default function VenueDetail(p: Props) {
       <div className={`sunbox ${p.sun?.state ?? "unknown"}`}>
         <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments en cours de chargement (zoome si besoin)…"}</strong>
         {p.cloud != null && <span> · nuages {Math.round(p.cloud)} %</span>}
+        {p.sun?.sunShare != null && p.sun.state !== "night" && (
+          <div className="small">{Math.round(p.sun.sunShare * 100)} % de la terrasse au soleil</div>
+        )}
         {p.verdict && <div className="verdict">{p.verdict}</div>}
-        <div className="small">
-          Terrasse OSM : {v.outdoorSeating === true ? "oui" : v.outdoorSeating === false ? "non" : "non renseigné"}
-        </div>
+        {p.terraces.length === 0 && (
+          <div className="small">
+            Terrasse : {v.outdoorSeating === true ? "oui (OSM)" : v.outdoorSeating === false ? "non (OSM)" : "inconnue"}
+          </div>
+        )}
       </div>
+
+      {p.terraces.length > 0 && (
+        <section>
+          <h3>Terrasses autorisées (Ville de Paris)</h3>
+          <ul className="terr">
+            {p.terraces.map(({ t, share }) => (
+              <li key={t.id}>
+                <span className="cap">{t.typ.toLowerCase()}</span>
+                <span className="small muted">
+                  {" "}
+                  · {t.length.toLocaleString("fr-FR")} × {t.width.toLocaleString("fr-FR")} m
+                  {t.period ? ` · ${t.period}` : ""}
+                  {t.closed ? " · fermée, non concernée par le soleil" : share != null ? ` · ${Math.round(share * 100)} % au soleil` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section>
         <h3>Prix de la pinte</h3>

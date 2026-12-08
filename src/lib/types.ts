@@ -14,6 +14,27 @@ export interface Venue {
   address?: string;
 }
 
+/** Terrasse autorisée (open data Ville de Paris). */
+export interface Terrace {
+  id: string;
+  name?: string;
+  typ: string;
+  length: number; // m, le long de la façade
+  width: number; // m, vers la chaussée
+  lat: number;
+  lng: number;
+  address?: string;
+  period?: string;
+  closed: boolean;
+  seasonal: boolean;
+}
+
+/** Rectangle reconstruit d'une terrasse et ses points d'échantillonnage. */
+export interface TerraceShape {
+  ring: [number, number][];
+  samples: [number, number][];
+}
+
 /** Anneau extérieur d'un bâtiment, en [lat, lng], avec sa hauteur estimée (m). */
 export interface Building {
   id: string;
@@ -30,6 +51,8 @@ export interface SunInfo {
   minutesUntilChange: number | null;
   /** État atteint au prochain changement. */
   nextState?: SunState;
+  /** Part de la surface de terrasse au soleil (0-1), quand la géométrie de terrasse est connue. */
+  sunShare?: number;
 }
 
 export interface BeerPrice {

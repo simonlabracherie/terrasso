@@ -110,3 +110,5 @@ h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 600;
 .wx-bar > span.wet { background: #3d7be0; }
 .tiny { font-size: 11px; }
 .verdict { margin-top: 4px; font-weight: 600; }
+.terr { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.cap::first-letter { text-transform: uppercase; }

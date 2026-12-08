@@ -18,6 +18,7 @@ interface Props {
   inList: Set<string>;
   selectedId: string | null;
   shadows: [number, number][][];
+  terraces: { ring: [number, number][]; state: string }[];
   externalPins: SavedListItem[];
   cloudy: boolean;
   time: Date;
@@ -164,6 +165,17 @@ export default function MapView(p: Props) {
           firstSymbol,
         );
       }
+      m.addSource("terraces", { type: "geojson", data: EMPTY });
+      m.addLayer({
+        id: "terraces",
+        type: "fill",
+        source: "terraces",
+        paint: {
+          "fill-color": ["match", ["get", "state"], "sun", "#f2a900", "shade", "#6b7a8f", "night", "#2d3a5a", "#c8c2b4"],
+          "fill-opacity": 0.75,
+          "fill-outline-color": "#ffffff",
+        },
+      });
       m.addSource("pins", { type: "geojson", data: EMPTY });
       m.addLayer({
         id: "pins",
@@ -273,6 +285,19 @@ export default function MapView(p: Props) {
       })),
     });
   }, [p.shadows, isReady]);
+
+  useEffect(() => {
+    if (!ready.current) return;
+    const src = map.current?.getSource("terraces") as GeoJSONSource | undefined;
+    src?.setData({
+      type: "FeatureCollection",
+      features: p.terraces.map((t) => ({
+        type: "Feature",
+        properties: { state: t.state },
+        geometry: { type: "Polygon", coordinates: [[...t.ring.map(([la, ln]) => [ln, la]), [t.ring[0][1], t.ring[0][0]]]] },
+      })),
+    });
+  }, [p.terraces, isReady]);
 
   useEffect(() => {
     if (!ready.current) return;

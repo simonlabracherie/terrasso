@@ -9,9 +9,10 @@ import { ShadowEngine, sunTimes } from "./lib/sun";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
 import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
+import { fetchParisTerraces, matchTerraces } from "./lib/parisTerraces";
 import { distanceM } from "./lib/geo";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
-import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Venue } from "./lib/types";
+import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Terrace, TerraceShape, Venue } from "./lib/types";
 
 const CELL = 0.01; // établissements : ~1,1 km × 0,75 km à Paris
 const MIN_ZOOM_LOAD = BUILDINGS_MIN_ZOOM;
@@ -40,6 +41,7 @@ export default function App() {
 
   const [venues, setVenues] = useState<Map<string, Venue>>(new Map());
   const [buildings, setBuildings] = useState<Map<string, Building>>(new Map());
+  const [terraces, setTerraces] = useState<Map<string, Terrace>>(new Map());
   const loadedCells = useRef(new Set<string>());
   const [view, setView] = useState<MapMove | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -104,6 +106,18 @@ export default function App() {
       });
       missing.forEach(({ i, j }) => loadedCells.current.add(cellKey(i, j)));
       setStatus("");
+      try {
+        const ts = await fetchParisTerraces(box, ac.signal);
+        if (ts.length)
+          setTerraces((prev) => {
+            const next = new Map(prev);
+            ts.forEach((t) => next.set(t.id, t));
+            return next;
+          });
+      } catch (e) {
+        if ((e as Error).name === "AbortError") throw e;
+        setStatus(`Terrasses Ville de Paris indisponibles (${(e as Error).message}).`);
+      }
     } catch (e) {
       if ((e as Error).name !== "AbortError") setStatus(`Erreur Overpass : ${(e as Error).message}. Déplace la carte pour réessayer.`);
     } finally {
@@ -174,6 +188,38 @@ export default function App() {
     return allVenues.filter((v) => inBBox(v, b));
   }, [allVenues, view]);
 
+  /* ---------- Terrasses Ville de Paris ---------- */
+  const allTerraces = useMemo(() => [...terraces.values()], [terraces]);
+  const terracesByVenue = useMemo(() => matchTerraces(allTerraces, allVenues), [allTerraces, allVenues]);
+
+  // Rectangles reconstruits, mis en cache par moteur (ils dépendent des façades chargées).
+  const shapeCache = useMemo(() => new Map<string, TerraceShape>(), [engine]);
+  const shapeOf = useCallback(
+    (t: Terrace): TerraceShape | null => {
+      if (!engine) return null;
+      let sh = shapeCache.get(t.id);
+      if (!sh) {
+        sh = engine.terraceShape(t.lat, t.lng, t.length, t.width);
+        shapeCache.set(t.id, sh);
+      }
+      return sh;
+    },
+    [engine, shapeCache],
+  );
+
+  const sunFor = useCallback(
+    (v: Venue): SunInfo | undefined => {
+      if (!engine) return undefined;
+      const ts = (terracesByVenue.get(v.id) ?? []).filter((t) => !t.closed);
+      if (ts.length) {
+        const samples = ts.flatMap((t) => shapeOf(t)?.samples ?? []);
+        if (samples.length) return engine.infoShape(samples, time, 240, 10);
+      }
+      return engine.info(v.lat, v.lng, time, 240, 10);
+    },
+    [engine, terracesByVenue, shapeOf, time],
+  );
+
   const sun = useMemo(() => {
     const out = new Map<string, SunInfo>();
     if (!engine || !view) return out;
@@ -181,9 +227,25 @@ export default function App() {
     const sorted = [...viewVenues]
       .sort((a, b) => distanceM(c.lat, c.lng, a.lat, a.lng) - distanceM(c.lat, c.lng, b.lat, b.lng))
       .slice(0, MAX_SUN_COMPUTE);
-    for (const v of sorted) out.set(v.id, engine.info(v.lat, v.lng, time, 240, 10));
+    for (const v of sorted) {
+      const info = sunFor(v);
+      if (info) out.set(v.id, info);
+    }
     return out;
-  }, [engine, viewVenues, time, view]);
+  }, [engine, viewVenues, view, sunFor]);
+
+  const terraceShapes = useMemo(() => {
+    if (!engine || !view || view.zoom < 15.5) return [];
+    const b = expandBBox(view.bbox, 30);
+    return allTerraces
+      .filter((t) => inBBox(t, b))
+      .slice(0, 1500)
+      .map((t) => {
+        const sh = shapeOf(t)!;
+        const st = t.closed ? "closed" : engine.shareAt(sh.samples, time).state;
+        return { ring: sh.ring, state: st };
+      });
+  }, [engine, view, allTerraces, shapeOf, time]);
 
   const shadows = useMemo(() => {
     if (!engine || !view || !showShadows || view.zoom < 15) return [];
@@ -210,7 +272,7 @@ export default function App() {
       if (needle && !v.name.toLowerCase().includes(needle) && !(v.cuisine ?? "").toLowerCase().includes(needle)) return false;
       if (onlyFav && !favorites.has(v.id)) return false;
       if (listIds && !listIds.has(v.id)) return false;
-      if (onlyTerrace && v.outdoorSeating !== true) return false;
+      if (onlyTerrace && v.outdoorSeating !== true && !terracesByVenue.has(v.id)) return false;
       if (onlySun && sun.get(v.id)?.state !== "sun") return false;
       if (Number.isFinite(mp)) {
         const pr = data.prices[v.id];
@@ -218,7 +280,7 @@ export default function App() {
       }
       return true;
     });
-  }, [allVenues, viewVenues, kinds, q, onlyFav, onlyTerrace, onlySun, maxPrice, activeListId, listMatches, favorites, sun, data.prices]);
+  }, [allVenues, viewVenues, kinds, q, onlyFav, onlyTerrace, onlySun, maxPrice, activeListId, listMatches, favorites, sun, data.prices, terracesByVenue]);
 
   const sorted = useMemo(() => {
     const c = view?.center ?? { lat: 48.8566, lng: 2.3522 };
@@ -367,7 +429,11 @@ export default function App() {
           <VenueDetail
             key={selected.id}
             venue={selected}
-            sun={sun.get(selected.id) ?? (engine ? engine.info(selected.lat, selected.lng, time, 240, 10) : undefined)}
+            sun={sun.get(selected.id) ?? sunFor(selected)}
+            terraces={(terracesByVenue.get(selected.id) ?? []).map((t) => {
+              const sh = shapeOf(t);
+              return { t, share: sh && engine && !t.closed ? engine.shareAt(sh.samples, time).share : undefined };
+            })}
             cloud={cloud}
             verdict={terraceVerdict((sun.get(selected.id) ?? undefined)?.state, wx)}
             isFavorite={favorites.has(selected.id)}
@@ -435,7 +501,7 @@ export default function App() {
               </div>
               <div className="row wrap">
                 <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)}>Au soleil</button>
-                <button className={onlyTerrace ? "chip on" : "chip"} onClick={() => setOnlyTerrace((x) => !x)}>Terrasse (OSM)</button>
+                <button className={onlyTerrace ? "chip on" : "chip"} onClick={() => setOnlyTerrace((x) => !x)}>Avec terrasse</button>
                 <button className={onlyFav ? "chip on" : "chip"} onClick={() => setOnlyFav((x) => !x)}>Favoris ({data.favorites.length})</button>
                 <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)}>Ombres</button>
                 {data.lists.length > 0 && (
@@ -454,7 +520,7 @@ export default function App() {
               )}
             </div>
 
-            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux et {buildings.size} bâtiments chargés</p>
+            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux · {buildings.size} bâtiments · {terracesByVenue.size} terrasses Ville de Paris rattachées</p>
 
             <ul className="results">
               {sorted.slice(0, 200).map((v) => {
@@ -523,6 +589,7 @@ export default function App() {
           inList={listMatches.anyList}
           selectedId={selectedId}
           shadows={shadows}
+          terraces={terraceShapes}
           externalPins={externalPins}
           cloudy={cloudy}
           time={time}

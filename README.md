@@ -25,6 +25,7 @@ optionnelle (notes Google), à saisir dans « Listes et réglages ».
 | Ombres des bâtiments, « au soleil encore X min » | suncalc + bâtiments lus dans les tuiles vectorielles (`render_height`) | `src/lib/sun.ts` |
 | Météo en direct (temp., ressenti, nuages, vent, pluie) + prévisions horaires cliquables | Open-Meteo, rafraîchie toutes les 10 min | `src/lib/weather.ts`, `src/components/WeatherStrip.tsx` |
 | Curseur heure / date pour planifier | local | `src/App.tsx` |
+| Terrasses réelles à Paris : présence, type, dimensions, % de la surface au soleil | Open data Ville de Paris « terrasses-autorisations » (ODbL) | `src/lib/parisTerraces.ts`, `ShadowEngine.terraceShape` |
 | Favoris, prix de la pinte (normal + happy hour), ma note | `localStorage` | `src/lib/storage.ts` |
 | Import des listes Google Maps (Takeout CSV + `Saved Places.json`) et filtre par liste | fichiers utilisateur | `src/lib/takeout.ts` |
 | Notes Google (à la demande) | Maps JS API, classe `Place` | `src/lib/google.ts` |
@@ -48,7 +49,7 @@ pas celles que tu as seulement rejointes.
   parasols ignorés. Obstacles au-delà de 400 m ignorés (soleil très bas).
 - La position OSM d'un établissement est un point, pas la géométrie de la terrasse. Le bâtiment qui contient le point
   est ignoré pour ne pas ombrer sa propre terrasse.
-- `outdoor_seating` est inégalement renseigné dans OSM.
+- `outdoor_seating` est inégalement renseigné dans OSM. À Paris, les autorisations de la Ville le remplacent. Le jeu ne donne qu'un point et des dimensions : le rectangle est reconstruit le long de la façade la plus proche, en prenant le point comme centre (hypothèse à valider sur le terrain).
 - Prix et notes perso restent dans le navigateur tant qu'il n'y a pas de backend.
 
 Voir `docs/ARCHITECTURE.md` pour l'état de l'art, les choix et la feuille de route.

@@ -1,5 +1,5 @@
 import SunCalc from "suncalc";
-import type { Building, SunInfo, SunState } from "./types";
+import type { Building, SunInfo, SunState, TerraceShape } from "./types";
 import { GridIndex, XY, convexHull, pointInPolygon, project, raySegment, unproject } from "./geo";
 
 interface PreparedBuilding {
@@ -105,6 +105,78 @@ export class ShadowEngine {
       if (s !== state) return { state, minutesUntilChange: m, nextState: s };
     }
     return { state, minutesUntilChange: null };
+  }
+
+  /** Part des points au soleil (points situés dans un bâtiment ignorés). */
+  shareAt(samples: [number, number][], date: Date): { state: SunState; share: number } {
+    let sun = 0;
+    let n = 0;
+    for (const [la, ln] of samples) {
+      const s = this.stateAt(la, ln, date);
+      if (s === "night") return { state: "night", share: 0 };
+      n++;
+      if (s === "sun") sun++;
+    }
+    const share = n ? sun / n : 0;
+    return { state: share >= 0.5 ? "sun" : "shade", share };
+  }
+
+  /** Comme info(), sur une terrasse échantillonnée : au soleil si au moins la moitié de sa surface l'est. */
+  infoShape(samples: [number, number][], date: Date, horizonMin = 240, stepMin = 10): SunInfo {
+    const now = this.shareAt(samples, date);
+    for (let m = stepMin; m <= horizonMin; m += stepMin) {
+      const s = this.shareAt(samples, new Date(date.getTime() + m * 60_000)).state;
+      if (s !== now.state) return { state: now.state, minutesUntilChange: m, nextState: s, sunShare: now.share };
+    }
+    return { state: now.state, minutesUntilChange: null, sunShare: now.share };
+  }
+
+  /**
+   * Reconstruit le rectangle d'une terrasse à partir de son point et de ses dimensions :
+   * grand côté parallèle à la façade la plus proche (≤ 25 m), petit côté vers la chaussée.
+   * Le point Ville de Paris est pris comme centre. 6 points d'échantillonnage (3 × 2).
+   */
+  terraceShape(lat: number, lng: number, length: number, width: number): TerraceShape {
+    const o = project(lat, lng, this.lat0, this.lng0);
+    let best: { d: number; ux: number; uy: number; nx: number; ny: number } | null = null;
+    const cands = this.grid.query(o.y - 25, o.x - 25, o.y + 25, o.x + 25);
+    for (const pb of cands) {
+      const pts = pb.pts;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const ex = b.x - a.x;
+        const ey = b.y - a.y;
+        const L2 = ex * ex + ey * ey;
+        if (L2 < 1) continue;
+        const t = Math.max(0, Math.min(1, ((o.x - a.x) * ex + (o.y - a.y) * ey) / L2));
+        const fx = a.x + t * ex;
+        const fy = a.y + t * ey;
+        const d = Math.hypot(o.x - fx, o.y - fy);
+        if (d < 25 && (!best || d < best.d)) {
+          const L = Math.sqrt(L2);
+          let nx = o.x - fx;
+          let ny = o.y - fy;
+          const nl = Math.hypot(nx, ny);
+          if (nl > 0.01) {
+            nx /= nl;
+            ny /= nl;
+          } else {
+            nx = -ey / L;
+            ny = ex / L;
+          }
+          best = { d, ux: ex / L, uy: ey / L, nx, ny };
+        }
+      }
+    }
+    const { ux, uy, nx, ny } = best ?? { ux: 1, uy: 0, nx: 0, ny: -1 };
+    const hl = length / 2;
+    const hw = width / 2;
+    const corner = (a: number, b: number) => unproject({ x: o.x + ux * a + nx * b, y: o.y + uy * a + ny * b }, this.lat0, this.lng0);
+    const ring = [corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
+    const samples: [number, number][] = [];
+    for (const a of [-0.66, 0, 0.66]) for (const b of [-0.5, 0.5]) samples.push(corner(a * hl, b * hw));
+    return { ring, samples };
   }
 
   /** Polygones d'ombre portée (approximation par enveloppe convexe), en [lat, lng]. */
