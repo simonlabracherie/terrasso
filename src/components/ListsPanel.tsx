@@ -1,0 +1,132 @@
+import { useMemo, useRef, useState } from "react";
+import type { SavedList, Venue } from "../lib/types";
+import { VenueMatcher, parseTakeoutCSV, parseTakeoutJSON } from "../lib/takeout";
+import type { UserData } from "../lib/storage";
+import { exportUserData } from "../lib/storage";
+
+interface Props {
+  data: UserData;
+  venues: Venue[];
+  activeListId: string | null;
+  onClose: () => void;
+  onAddLists: (l: SavedList[]) => void;
+  onRemoveList: (id: string) => void;
+  onActivate: (id: string | null) => void;
+  onSettings: (s: Partial<UserData["settings"]>) => void;
+  onLocate: (lat: number, lng: number) => void;
+}
+
+export default function ListsPanel(p: Props) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [key, setKey] = useState(p.data.settings.googleApiKey ?? "");
+  const [copied, setCopied] = useState(false);
+  const matcher = useMemo(() => new VenueMatcher(p.venues), [p.venues]);
+
+  const onFiles = async (files: FileList | null) => {
+    if (!files) return;
+    const out: SavedList[] = [];
+    const errors: string[] = [];
+    for (const f of Array.from(files)) {
+      try {
+        const text = await f.text();
+        const l = /\.(json|geojson)$/i.test(f.name) ? parseTakeoutJSON(f.name, text) : parseTakeoutCSV(f.name, text);
+        if (l.items.length) out.push(l);
+        else errors.push(`${f.name} : aucun lieu`);
+      } catch (e) {
+        errors.push(`${f.name} : ${(e as Error).message}`);
+      }
+    }
+    p.onAddLists(out);
+    setMsg(`${out.length} liste(s) importée(s)${errors.length ? ". " + errors.join(" ; ") : ""}`);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Listes et réglages">
+      <div className="modal-card">
+        <div className="detail-head">
+          <h2>Listes Google Maps</h2>
+          <button className="ghost" onClick={p.onClose} aria-label="Fermer">✕</button>
+        </div>
+        <p className="small">
+          Google n'expose pas d'API pour les listes enregistrées. Exporte-les via{" "}
+          <a href="https://takeout.google.com/settings/takeout" target="_blank" rel="noreferrer">Google Takeout</a> en
+          cochant « Enregistré » (un CSV par liste) et « Maps (vos adresses) » (<code>Saved Places.json</code>), puis
+          dépose les fichiers ici. Les lieux sont rapprochés des établissements OSM chargés sur la carte.
+        </p>
+        <input ref={fileRef} type="file" multiple accept=".csv,.json,.geojson" onChange={(e) => onFiles(e.target.files)} />
+        {msg && <p className="small">{msg}</p>}
+
+        <ul className="lists">
+          {p.data.lists.map((l) => {
+            const matched = l.items.filter((it) => matcher.match(it)).length;
+            const located = l.items.filter((it) => it.lat != null).length;
+            const first = l.items.find((it) => it.lat != null);
+            return (
+              <li key={l.id} className={p.activeListId === l.id ? "active" : ""}>
+                <div>
+                  <strong>{l.name}</strong>
+                  <div className="small muted">
+                    {l.items.length} lieux · {matched} reconnus dans la zone chargée · {located} géolocalisés
+                  </div>
+                </div>
+                <div className="row">
+                  <button onClick={() => p.onActivate(p.activeListId === l.id ? null : l.id)}>
+                    {p.activeListId === l.id ? "Retirer le filtre" : "Filtrer"}
+                  </button>
+                  {first && <button onClick={() => p.onLocate(first.lat!, first.lng!)}>Aller</button>}
+                  <button className="ghost" onClick={() => p.onRemoveList(l.id)} aria-label={`Supprimer ${l.name}`}>
+                    Supprimer
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+          {p.data.lists.length === 0 && <li className="muted">Aucune liste importée.</li>}
+        </ul>
+
+        <h2>Réglages</h2>
+        <label className="block">
+          Clé API Google Maps (optionnelle, pour les notes)
+          <input
+            type="password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            onBlur={() => p.onSettings({ googleApiKey: key.trim() || undefined })}
+            placeholder="AIza…"
+            autoComplete="off"
+          />
+        </label>
+        <p className="small muted">
+          Stockée uniquement dans ce navigateur. Restreins-la par référent HTTP et active « Places API (New) » et « Maps
+          JavaScript API ». Chaque note récupérée est facturée par Google.
+        </p>
+        <label className="block">
+          Hauteur par défaut d'un bâtiment sans tag (m) : {p.data.settings.defaultBuildingHeight}
+          <input
+            type="range"
+            min={6}
+            max={30}
+            step={1}
+            value={p.data.settings.defaultBuildingHeight}
+            onChange={(e) => p.onSettings({ defaultBuildingHeight: Number(e.target.value) })}
+          />
+        </label>
+        <p className="small muted">S'applique aux prochaines zones chargées.</p>
+        <button
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(exportUserData(p.data));
+              setCopied(true);
+            } catch {
+              setCopied(false);
+            }
+          }}
+        >
+          {copied ? "Copié" : "Copier mes données (JSON)"}
+        </button>
+      </div>
+    </div>
+  );
+}

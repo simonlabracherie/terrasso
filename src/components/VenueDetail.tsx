@@ -1,0 +1,145 @@
+import { useState } from "react";
+import type { BeerPrice, GoogleRating, SavedList, SunInfo, Venue } from "../lib/types";
+import { KIND_LABEL } from "../lib/overpass";
+import { googleMapsSearchUrl } from "../lib/google";
+import { sunLabel } from "./format";
+
+interface Props {
+  venue: Venue;
+  sun?: SunInfo;
+  cloud: number | null;
+  isFavorite: boolean;
+  price?: BeerPrice;
+  myRating?: number;
+  google?: GoogleRating;
+  googleEnabled: boolean;
+  lists: SavedList[];
+  onClose: () => void;
+  onToggleFavorite: () => void;
+  onSetPrice: (p: BeerPrice | null) => void;
+  onSetMyRating: (r: number | null) => void;
+  onFetchGoogle: () => Promise<void>;
+}
+
+export default function VenueDetail(p: Props) {
+  const v = p.venue;
+  const [pint, setPint] = useState(p.price?.pint?.toString() ?? "");
+  const [hh, setHh] = useState(p.price?.happyHour?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const savePrice = () => {
+    const n = parseFloat(pint.replace(",", "."));
+    const h = parseFloat(hh.replace(",", "."));
+    if (!Number.isFinite(n) || n <= 0) return p.onSetPrice(null);
+    p.onSetPrice({ pint: n, happyHour: Number.isFinite(h) && h > 0 ? h : undefined, updatedAt: new Date().toISOString() });
+  };
+
+  return (
+    <div className="detail">
+      <div className="detail-head">
+        <button className="ghost" onClick={p.onClose} aria-label="Retour à la liste">← Liste</button>
+        <button className={p.isFavorite ? "fav on" : "fav"} onClick={p.onToggleFavorite} aria-pressed={p.isFavorite}>
+          {p.isFavorite ? "♥ Favori" : "♡ Ajouter aux favoris"}
+        </button>
+      </div>
+      <h2>{v.name}</h2>
+      <p className="muted">
+        {KIND_LABEL[v.kind]}
+        {v.cuisine ? ` · ${v.cuisine.replace(/;/g, ", ")}` : ""}
+        {v.address ? ` · ${v.address}` : ""}
+      </p>
+
+      <div className={`sunbox ${p.sun?.state ?? "unknown"}`}>
+        <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments non chargés"}</strong>
+        {p.cloud != null && <span> · nuages {Math.round(p.cloud)} %</span>}
+        <div className="small">
+          Terrasse OSM : {v.outdoorSeating === true ? "oui" : v.outdoorSeating === false ? "non" : "non renseigné"}
+        </div>
+      </div>
+
+      <section>
+        <h3>Prix de la pinte</h3>
+        <div className="row">
+          <label>
+            Normal (€)
+            <input inputMode="decimal" value={pint} onChange={(e) => setPint(e.target.value)} onBlur={savePrice} placeholder="ex. 7,5" />
+          </label>
+          <label>
+            Happy hour (€)
+            <input inputMode="decimal" value={hh} onChange={(e) => setHh(e.target.value)} onBlur={savePrice} placeholder="ex. 5" />
+          </label>
+        </div>
+        {p.price && <p className="small muted">Saisi le {new Date(p.price.updatedAt).toLocaleDateString("fr-FR")}</p>}
+      </section>
+
+      <section>
+        <h3>Notes</h3>
+        <div className="row wrap">
+          <span>Ma note :</span>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              className={p.myRating && n <= p.myRating ? "star on" : "star"}
+              onClick={() => p.onSetMyRating(p.myRating === n ? null : n)}
+              aria-label={`${n} sur 5`}
+            >
+              ★
+            </button>
+          ))}
+        </div>
+        <div className="row wrap">
+          {p.google?.rating != null ? (
+            <span>
+              Google : <strong>{p.google.rating.toFixed(1)}</strong> ({p.google.count ?? 0} avis)
+            </span>
+          ) : p.google ? (
+            <span className="muted">Pas de note Google trouvée</span>
+          ) : p.googleEnabled ? (
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setErr(null);
+                try {
+                  await p.onFetchGoogle();
+                } catch (e) {
+                  setErr((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "Recherche…" : "Récupérer la note Google"}
+            </button>
+          ) : (
+            <span className="small muted">Ajoute une clé Google dans Réglages pour afficher les notes Google.</span>
+          )}
+        </div>
+        {err && <p className="error">{err}</p>}
+      </section>
+
+      {p.lists.length > 0 && (
+        <section>
+          <h3>Dans tes listes</h3>
+          <p>{p.lists.map((l) => l.name).join(", ")}</p>
+        </section>
+      )}
+
+      <section className="links">
+        <a href={p.google?.mapsUrl ?? googleMapsSearchUrl(v, p.google?.placeId)} target="_blank" rel="noreferrer">
+          Ouvrir dans Google Maps
+        </a>
+        <a href={`https://www.openstreetmap.org/${v.id}`} target="_blank" rel="noreferrer">
+          Fiche OSM
+        </a>
+        {v.website && (
+          <a href={v.website} target="_blank" rel="noreferrer">
+            Site web
+          </a>
+        )}
+      </section>
+      {v.openingHours && <p className="small muted">Horaires OSM : {v.openingHours}</p>}
+    </div>
+  );
+}

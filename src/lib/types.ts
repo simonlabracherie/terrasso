@@ -1,0 +1,63 @@
+export type Kind = "bar" | "pub" | "restaurant" | "cafe" | "biergarten" | "fast_food";
+
+export interface Venue {
+  /** Identifiant OSM stable, ex. "node/123456" */
+  id: string;
+  name: string;
+  kind: Kind;
+  lat: number;
+  lng: number;
+  outdoorSeating: boolean | null;
+  cuisine?: string;
+  website?: string;
+  openingHours?: string;
+  address?: string;
+}
+
+/** Anneau extérieur d'un bâtiment, en [lat, lng], avec sa hauteur estimée (m). */
+export interface Building {
+  id: string;
+  ring: [number, number][];
+  height: number;
+  heightSource: "height" | "levels" | "default";
+}
+
+export type SunState = "sun" | "shade" | "night";
+
+export interface SunInfo {
+  state: SunState;
+  /** Minutes avant le prochain changement d'état (null si > horizon ou non calculé). */
+  minutesUntilChange: number | null;
+  /** État atteint au prochain changement. */
+  nextState?: SunState;
+}
+
+export interface BeerPrice {
+  pint: number;
+  happyHour?: number;
+  updatedAt: string;
+}
+
+export interface SavedListItem {
+  title: string;
+  lat?: number;
+  lng?: number;
+  url?: string;
+  note?: string;
+}
+
+export interface SavedList {
+  id: string;
+  name: string;
+  source: "takeout-csv" | "takeout-json" | "manual";
+  items: SavedListItem[];
+}
+
+export interface GoogleRating {
+  rating?: number;
+  count?: number;
+  placeId?: string;
+  mapsUrl?: string;
+}
+
+export type SortKey = "sun" | "beer" | "rating" | "distance" | "name";
