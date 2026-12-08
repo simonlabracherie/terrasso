@@ -45,6 +45,9 @@ export interface Building {
 
 export type SunState = "sun" | "shade" | "night";
 
+/** Ensoleillement réel = géométrie × météo (voir lib/exposure.ts). */
+export type Exposure = "sun" | "partial" | "overcast" | "shade" | "night";
+
 export interface SunInfo {
   state: SunState;
   /** Minutes avant le prochain changement d'état (null si > horizon ou non calculé). */
@@ -53,6 +56,12 @@ export interface SunInfo {
   nextState?: SunState;
   /** Part de la surface de terrasse au soleil (0-1), quand la géométrie de terrasse est connue. */
   sunShare?: number;
+  /** État combiné géométrie × météo, minutes avant son prochain changement, et état suivant. */
+  exposure?: Exposure;
+  exposureMinutes?: number;
+  nextExposure?: Exposure;
+  /** Probabilité que le soleil perce (0-1), d'après la durée d'ensoleillement prévue. */
+  pSun?: number;
 }
 
 export interface BeerPrice {

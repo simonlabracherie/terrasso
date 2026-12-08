@@ -1,4 +1,4 @@
-import type { SunState } from "./types";
+import type { Exposure, SunState } from "./types";
 
 /** Observation terrain : ce que l'app prédisait à l'instant t, et ce que l'utilisateur a vu. */
 export interface Observation {
@@ -8,7 +8,11 @@ export interface Observation {
   lat: number;
   lng: number;
   observedAt: string; // ISO
+  /** Prédiction géométrique (le modèle d'ombres testé). */
   predicted: SunState | "unknown";
+  /** État combiné géométrie × météo affiché à l'utilisateur, et probabilité de soleil. */
+  exposure?: Exposure;
+  pSun?: number;
   sunShare?: number; // part de terrasse au soleil prédite (0-1)
   observed: "sun" | "partial" | "shade";
   cloud?: number; // % nuages au moment de l'observation
@@ -25,7 +29,8 @@ export const OBS_LABEL: Record<Observation["observed"], string> = { sun: "Soleil
  * soleil/ombre quand la part prédite est entre 25 et 75 %, sinon comme une erreur partielle (exclue).
  */
 export function validationStats(obs: Observation[]) {
-  const usable = obs.filter((o) => o.predicted === "sun" || o.predicted === "shade");
+  // Sous ciel couvert, on ne voit pas les ombres : l'observation ne teste pas la géométrie, on l'écarte.
+  const usable = obs.filter((o) => (o.predicted === "sun" || o.predicted === "shade") && !(o.pSun != null && o.pSun < 0.2));
   const binary = usable.filter((o) => o.observed !== "partial");
   const cm = { sunSun: 0, sunShade: 0, shadeSun: 0, shadeShade: 0 }; // prédit_observé
   for (const o of binary) {
@@ -74,7 +79,7 @@ const csvCell = (x: unknown) => {
 export function observationsCSV(obs: Observation[]): string {
   const cols: (keyof Observation)[] = [
     "id", "observedAt", "venueId", "venueName", "lat", "lng", "predicted", "sunShare", "observed",
-    "cloud", "heightSource", "terraceSource", "defaultHeight", "note",
+    "exposure", "pSun", "cloud", "heightSource", "terraceSource", "defaultHeight", "note",
   ];
   return [cols.join(","), ...obs.map((o) => cols.map((c) => csvCell(o[c])).join(","))].join("\n") + "\n";
 }

@@ -8,6 +8,7 @@ export interface WeatherHour {
   cloud: number; // %
   wind: number; // km/h
   code: number; // WMO
+  sunshine: number | null; // s d'ensoleillement dans l'heure précédente
 }
 
 export interface Weather {
@@ -21,6 +22,7 @@ export interface Weather {
     wind: number;
     code: number;
     isDay: boolean;
+    dni: number | null; // rayonnement direct normal, W/m²
   } | null;
   hourly: WeatherHour[];
 }
@@ -28,8 +30,8 @@ export interface Weather {
 export async function fetchWeather(lat: number, lng: number, signal?: AbortSignal): Promise<Weather> {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}` +
-    `&current=temperature_2m,apparent_temperature,precipitation,cloud_cover,wind_speed_10m,weather_code,is_day` +
-    `&hourly=temperature_2m,precipitation_probability,precipitation,cloud_cover,wind_speed_10m,weather_code` +
+    `&current=temperature_2m,apparent_temperature,precipitation,cloud_cover,wind_speed_10m,weather_code,is_day,direct_normal_irradiance` +
+    `&hourly=temperature_2m,precipitation_probability,precipitation,cloud_cover,wind_speed_10m,weather_code,sunshine_duration` +
     `&forecast_days=3&timezone=UTC`;
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
@@ -49,6 +51,7 @@ export async function fetchWeather(lat: number, lng: number, signal?: AbortSigna
           wind: c.wind_speed_10m ?? 0,
           code: c.weather_code ?? 0,
           isDay: c.is_day === 1,
+          dni: typeof c.direct_normal_irradiance === "number" ? c.direct_normal_irradiance : null,
         }
       : null,
     hourly: times.map((t, i) => ({
@@ -59,6 +62,7 @@ export async function fetchWeather(lat: number, lng: number, signal?: AbortSigna
       cloud: h.cloud_cover?.[i] ?? 0,
       wind: h.wind_speed_10m?.[i] ?? 0,
       code: h.weather_code?.[i] ?? 0,
+      sunshine: typeof h.sunshine_duration?.[i] === "number" ? h.sunshine_duration[i] : null,
     })),
   };
 }
@@ -118,11 +122,12 @@ export const weatherLabel = (code: number) => WMO[code] ?? "—";
 export const isWet = (code: number, rain: number) => rain >= 0.2 || (code >= 51 && code <= 99 && code !== 77);
 
 /** Verdict terrasse : combine soleil géométrique et météo. */
-export function terraceVerdict(sunState: "sun" | "shade" | "night" | undefined, c: ReturnType<typeof conditionsAt>) {
+export function terraceVerdict(exposure: import("./types").Exposure | undefined, c: ReturnType<typeof conditionsAt>) {
   if (!c) return null;
   if (isWet(c.code, c.rain)) return "Pluie : terrasse couverte uniquement";
-  if (sunState === "sun" && c.cloud >= 70) return "Soleil masqué par les nuages";
-  if (sunState === "sun" && c.temp < 10) return "Au soleil mais frais, prévoir une veste";
-  if (sunState === "sun") return "Bon plan terrasse";
+  if (exposure === "sun" && c.temp < 10) return "Au soleil mais frais, prévoir une veste";
+  if (exposure === "sun") return "Bon plan terrasse";
+  if (exposure === "partial") return "Éclaircies : le soleil va et vient";
+  if (exposure === "overcast") return "Terrasse bien exposée, mais le ciel est couvert";
   return null;
 }

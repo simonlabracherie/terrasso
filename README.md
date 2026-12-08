@@ -25,6 +25,7 @@ optionnelle (notes Google), à saisir dans « Listes et réglages ».
 | Seuls les lieux avec terrasse (à Paris : autorisation de la Ville ; ailleurs : tous, faute de données) | — | `hasTerrace` dans `src/App.tsx` |
 | Journée de soleil précalculée par lieu (pas de 10 min, en tâche de fond) : curseur horaire instantané | — | `computeTimeline`, `infoFromTimeline` dans `src/lib/sun.ts` |
 | Ombres des bâtiments, « au soleil encore X min » | suncalc + bâtiments lus dans les tuiles vectorielles (`render_height`) | `src/lib/sun.ts` |
+| Ensoleillement réel = exposition (ombres) × météo : soleil, éclaircies, exposé sous ciel couvert, ombre, nuit | durée d'ensoleillement horaire Open-Meteo (s/h avec DNI > 120 W/m²) + DNI mesuré en direct | `src/lib/exposure.ts` |
 | Météo en direct (temp., ressenti, nuages, vent, pluie) + prévisions horaires cliquables | Open-Meteo, rafraîchie toutes les 10 min | `src/lib/weather.ts`, `src/components/WeatherStrip.tsx` |
 | Curseur heure / date pour planifier | local | `src/App.tsx` |
 | Terrasses réelles à Paris : présence, type, dimensions, % de la surface au soleil | Open data Ville de Paris « terrasses-autorisations » (ODbL) | `src/lib/parisTerraces.ts`, `ShadowEngine.terraceShape` |

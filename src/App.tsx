@@ -10,6 +10,7 @@ import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weath
 import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
 import { PARIS_BOUNDS, fetchParisTerraces, matchTerraces } from "./lib/parisTerraces";
+import { exposureInfo, sunProbability, sunScore } from "./lib/exposure";
 import { fetchBdTopo, inFrance } from "./lib/bdtopo";
 import type { Observation } from "./lib/validation";
 import {
@@ -409,35 +410,39 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, viewVenues, dayKey, samplesOf]);
 
+  // Météo heure par heure → probabilité que le soleil perce (durée d'ensoleillement / 3600).
+  const prob = useMemo(() => sunProbability(weather, live), [weather, live]);
+
   const sunFor = useCallback(
     (v: Venue): SunInfo | undefined => {
-      const e = timelines.current.get(v.id);
-      if (e) return infoFromTimeline(e.tl, time);
-      if (!engine) return undefined;
-      const tl = computeTimeline(engine, samplesOf(v), time);
-      timelines.current.set(v.id, { key: `${engineId.current}|${dayKey}`, tl });
-      return infoFromTimeline(tl, time);
+      let e = timelines.current.get(v.id);
+      if (!e) {
+        if (!engine) return undefined;
+        e = { key: `${engineId.current}|${dayKey}`, tl: computeTimeline(engine, samplesOf(v), time) };
+        timelines.current.set(v.id, e);
+      }
+      return exposureInfo(e.tl, time, prob, infoFromTimeline(e.tl, time));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [engine, samplesOf, time, dayKey, tlVersion],
+    [engine, samplesOf, time, dayKey, tlVersion, prob],
   );
 
-  // Lecture des journées : instantané quand on bouge le curseur.
+  // Lecture des journées croisée avec la météo : instantané quand on bouge le curseur.
   const sun = useMemo(() => {
     const out = new Map<string, SunInfo>();
     for (const v of viewVenues) {
       const e = timelines.current.get(v.id);
-      if (e) out.set(v.id, infoFromTimeline(e.tl, time));
+      if (e) out.set(v.id, exposureInfo(e.tl, time, prob, infoFromTimeline(e.tl, time)));
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewVenues, time, tlVersion]);
+  }, [viewVenues, time, tlVersion, prob]);
 
   const terraceShapes = useMemo(() => {
     if (!engine || !view || view.zoom < 15.5) return [];
     const out: { ring: [number, number][]; state: string }[] = [];
     for (const v of viewVenues) {
-      const st = sun.get(v.id)?.state ?? "unknown";
+      const st = sun.get(v.id)?.exposure ?? sun.get(v.id)?.state ?? "unknown";
       for (const t of openTerraces(v.id)) {
         const sh = shapeOf(t);
         if (sh) out.push({ ring: sh.ring, state: st });
@@ -478,7 +483,7 @@ export default function App() {
       if (onlyFav && !favorites.has(v.id)) return false;
       if (listIds && !listIds.has(v.id)) return false;
       if (onlyTerrace && v.outdoorSeating !== true && !terracesByVenue.has(v.id)) return false;
-      if (onlySun && sun.get(v.id)?.state !== "sun") return false;
+      if (onlySun && !["sun", "partial"].includes(sun.get(v.id)?.exposure ?? "")) return false;
       if (Number.isFinite(mp)) {
         const pr = priceOf(v.id);
         if (!pr || pr.value > mp) return false;
@@ -490,18 +495,24 @@ export default function App() {
   const sorted = useMemo(() => {
     const c = view?.center ?? { lat: 48.8566, lng: 2.3522 };
     const dist = (v: Venue) => distanceM(c.lat, c.lng, v.lat, v.lng);
-    const rank = { sun: 0, shade: 1, night: 2 } as const;
+    const rank: Record<string, number> = { sun: 0, partial: 1, overcast: 2, shade: 3, night: 4 };
     const arr = [...filtered];
     const cmp: Record<SortKey, (a: Venue, b: Venue) => number> = {
       sun: (a, b) => {
+        // Rang : soleil > éclaircies > exposé sous ciel couvert > ombre > nuit.
         const sa = sun.get(a.id), sb = sun.get(b.id);
-        const ra = sa ? rank[sa.state] : 3, rb = sb ? rank[sb.state] : 3;
+        const ra = sa ? rank[sa.exposure ?? sa.state] : 5, rb = sb ? rank[sb.exposure ?? sb.state] : 5;
         if (ra !== rb) return ra - rb;
-        const ma = sa?.minutesUntilChange ?? 9999, mb = sb?.minutesUntilChange ?? 9999;
+        const ma = sa?.exposureMinutes ?? 9999, mb = sb?.exposureMinutes ?? 9999;
         if (ra === 0 && ma !== mb) return mb - ma; // au soleil : le plus durable d'abord
+        if (ra === 1 || ra === 2) {
+          const d = sunScore({ ...sb!, state: "sun" }) - sunScore({ ...sa!, state: "sun" });
+          if (Math.abs(d) > 0.05) return d; // meilleure probabilité de soleil d'abord
+        }
         // à l'ombre : soleil le plus proche d'abord (ombre jusqu'au coucher = en dernier)
-        const na = sa?.nextState === "sun" ? ma : 9999, nb = sb?.nextState === "sun" ? mb : 9999;
-        if (ra === 1 && na !== nb) return na - nb;
+        const na = sa?.nextExposure === "sun" || sa?.nextExposure === "partial" ? ma : 9999;
+        const nb = sb?.nextExposure === "sun" || sb?.nextExposure === "partial" ? mb : 9999;
+        if (ra === 3 && na !== nb) return na - nb;
         return dist(a) - dist(b);
       },
       beer: (a, b) => {
@@ -542,6 +553,8 @@ export default function App() {
       lng: v.lng,
       observedAt: new Date().toISOString(),
       predicted: info?.state ?? "unknown",
+      exposure: info?.exposure,
+      pSun: info?.pSun,
       sunShare: info?.sunShare,
       observed,
       cloud: cloud ?? undefined,
@@ -668,7 +681,7 @@ export default function App() {
               return { t, share: sh && engine && !t.closed ? engine.shareAt(sh.samples, time).share : undefined };
             })}
             cloud={cloud}
-            verdict={terraceVerdict((sun.get(selected.id) ?? undefined)?.state, wx)}
+            verdict={terraceVerdict((sun.get(selected.id) ?? sunFor(selected))?.exposure, wx)}
             isFavorite={favorites.has(selected.id)}
             price={data.prices[selected.id]}
             community={community.get(selected.id)}
@@ -784,7 +797,7 @@ export default function App() {
                         setFlyTo({ lat: v.lat, lng: v.lng, nonce: Date.now() });
                       }}
                     >
-                      <span className={`dot ${s?.state ?? "unknown"}${s?.state === "sun" && cloudy ? " cloudy" : ""}`} aria-hidden />
+                      <span className={`dot ${s?.exposure ?? s?.state ?? "unknown"}`} aria-hidden />
                       <span className="grow">
                         <span className="name">
                           {favorites.has(v.id) && <span className="heart">♥ </span>}

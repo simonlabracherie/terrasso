@@ -78,11 +78,14 @@ export default function VenueDetail(p: Props) {
         {v.address ? ` · ${v.address}` : ""}
       </p>
 
-      <div className={`sunbox ${p.sun?.state ?? "unknown"}`}>
+      <div className={`sunbox ${p.sun?.exposure ?? p.sun?.state ?? "unknown"}`}>
         <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments en cours de chargement (zoome si besoin)…"}</strong>
-        {p.cloud != null && <span> · nuages {Math.round(p.cloud)} %</span>}
-        {p.sun?.sunShare != null && p.sun.state !== "night" && (
-          <div className="small">{Math.round(p.sun.sunShare * 100)} % de la terrasse au soleil</div>
+        {p.sun && p.sun.state !== "night" && (
+          <div className="small">
+            Exposition : {p.sun.state === "sun" ? `${Math.round((p.sun.sunShare ?? 1) * 100)} % de la terrasse dégagée` : "masquée par les immeubles"}
+            {" · "}
+            Météo : {p.sun.pSun != null ? `soleil ${Math.round(p.sun.pSun * 100)} % du temps cette heure-ci` : p.cloud != null ? `nuages ${Math.round(p.cloud)} %` : "inconnue"}
+          </div>
         )}
         {p.verdict && <div className="verdict">{p.verdict}</div>}
         {p.terraces.length === 0 && (
@@ -111,6 +114,7 @@ export default function VenueDetail(p: Props) {
                 Enregistré : vu {OBS_LABEL[lastObs.observed].toLowerCase()}, l'app prédisait{" "}
                 {lastObs.predicted === "sun" ? "du soleil" : lastObs.predicted === "shade" ? "de l'ombre" : "la nuit ou rien"}
                 {lastObs.predicted === lastObs.observed ? " ✓" : ""}.
+                {lastObs.pSun != null && lastObs.pSun < 0.2 && " Ciel couvert : on ne voit pas les ombres, cette observation ne compte pas dans la précision."}
               </p>
             )}
             {p.observationCount > 0 && !lastObs && <p className="small muted">{p.observationCount} observation(s) déjà faites ici.</p>}

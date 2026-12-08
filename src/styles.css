@@ -128,3 +128,7 @@ h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 600;
 .sync.on { color: #0a7a3e; border-color: #0a7a3e; }
 .sync.error { color: #c92a2a; border-color: #c92a2a; }
 .inline-l { flex-direction: row !important; align-items: center; gap: 6px; flex: none !important; }
+.dot.partial { background: #e3c463; }
+.dot.overcast { background: #c2bba9; }
+.sunbox.partial { background: light-dark(#fbf3d6, #332c14); border-color: #e3c463; }
+.sunbox.overcast { background: light-dark(#f1efe9, #262624); border-color: #c2bba9; }

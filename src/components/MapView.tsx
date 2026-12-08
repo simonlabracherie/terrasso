@@ -192,7 +192,7 @@ export default function MapView(p: Props) {
         type: "fill",
         source: "terraces",
         paint: {
-          "fill-color": ["match", ["get", "state"], "sun", "#f2a900", "shade", "#6b7a8f", "night", "#2d3a5a", "#c8c2b4"],
+          "fill-color": ["match", ["get", "state"], "sun", "#f2a900", "partial", "#e3c463", "overcast", "#c2bba9", "shade", "#6b7a8f", "night", "#2d3a5a", "#c8c2b4"],
           "fill-opacity": 0.75,
           "fill-outline-color": "#ffffff",
         },
@@ -214,7 +214,9 @@ export default function MapView(p: Props) {
           "circle-color": [
             "match",
             ["get", "state"],
-            "sun", ["case", ["get", "cloudy"], "#c9b37a", "#f2a900"],
+            "sun", "#f2a900",
+            "partial", "#e3c463",
+            "overcast", "#c2bba9",
             "shade", "#6b7a8f",
             "night", "#2d3a5a",
             "#9aa3ad",
@@ -318,7 +320,7 @@ export default function MapView(p: Props) {
         properties: {
           id: v.id,
           name: v.name,
-          state: p.sun.get(v.id)?.state ?? "unknown",
+          state: p.sun.get(v.id)?.exposure ?? p.sun.get(v.id)?.state ?? "unknown",
           cloudy: p.cloudy,
           fav: p.favorites.has(v.id),
           listed: p.inList.has(v.id),
