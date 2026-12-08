@@ -32,6 +32,7 @@ const MIN_ZOOM_LOAD = BUILDINGS_MIN_ZOOM;
 const BDCELL = 0.005; // cellules BD TOPO : ~550 m × 370 m à Paris, une requête chacune
 const BD_MIN_ZOOM = 15;
 const BD_CONCURRENCY = 3;
+const SHADOW_MIN_ZOOM = 15;
 const MAX_SUN_COMPUTE = 400;
 const ALL_KINDS: Kind[] = ["bar", "pub", "restaurant", "cafe", "biergarten", "fast_food"];
 
@@ -452,7 +453,7 @@ export default function App() {
     return () => clearTimeout(id);
   }, [time]);
   const shadows = useMemo(() => {
-    if (!engine || !view || !showShadows || view.zoom < 16) return [];
+    if (!engine || !view || !showShadows || view.zoom < SHADOW_MIN_ZOOM) return [];
     const b = expandBBox(view.bbox, 60);
     return engine.shadowPolygons(shadowTime, (bd) => inBBox({ lat: bd.ring[0][0], lng: bd.ring[0][1] }, b));
   }, [engine, view, showShadows, shadowTime]);
@@ -753,6 +754,12 @@ export default function App() {
                   </select>
                 )}
               </div>
+              {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && (
+                <p className="small muted">Zoome davantage pour afficher les ombres des immeubles.</p>
+              )}
+              {showShadows && view && view.zoom >= SHADOW_MIN_ZOOM && !engine && (
+                <p className="small muted">Ombres : chargement des immeubles…</p>
+              )}
               {sort === "rating" && data.settings.googleApiKey && (
                 <button disabled={bulk} onClick={fetchGoogleBulk}>
                   {bulk ? "Récupération…" : "Notes Google des 20 premiers (facturé)"}

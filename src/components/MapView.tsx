@@ -164,13 +164,9 @@ export default function MapView(p: Props) {
       vectorSource.current = Object.entries(style.sources).find(([, s]) => s.type === "vector")?.[0] ?? null;
       // On remplace les bâtiments 3D du style par les nôtres (même hauteur que le moteur d'ombres).
       for (const l of style.layers) if (l.type === "fill-extrusion") m.removeLayer(l.id);
-      const firstSymbol = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
+  
 
       m.addSource("shadows", { type: "geojson", data: EMPTY });
-      m.addLayer(
-        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#1b2440", "fill-opacity": 0.22 } },
-        firstSymbol,
-      );
       if (vectorSource.current) {
         // Empreintes au sol (2D). Indispensable aussi pour que les tuiles décodent la couche « building ».
         m.addLayer(
@@ -180,11 +176,16 @@ export default function MapView(p: Props) {
             source: vectorSource.current,
             "source-layer": "building",
             minzoom: 14,
-            paint: { "fill-color": "#e4ddce", "fill-outline-color": "#d2c9b6", "fill-opacity": 0.9 },
+            paint: { "fill-color": "#e7e0d2", "fill-outline-color": "#cfc5b0", "fill-opacity": 1 },
           },
-          "shadows",
         );
       }
+      // Ombres portées au sol : au-dessus de tout le fond de carte (routes, bâtiments du style),
+      // juste sous nos emprises de bâtiments, pour qu'elles se lisent sur la chaussée et les trottoirs.
+      m.addLayer(
+        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#1b2440", "fill-opacity": 0.28 } },
+        m.getLayer("buildings-flat") ? "buildings-flat" : undefined,
+      );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
       m.addLayer({
         id: "terraces",
