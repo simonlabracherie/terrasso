@@ -2,7 +2,8 @@ import type { Building, Kind, Venue } from "./types";
 
 const ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 
 export interface BBox {
@@ -26,23 +27,53 @@ export function expandBBox(b: BBox, meters: number): BBox {
 
 const bboxStr = (b: BBox) => `${b.south},${b.west},${b.north},${b.east}`;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Interroge les serveurs Overpass l'un après l'autre. Lit d'abord le texte brut : un serveur saturé
+ * renvoie souvent une page HTML ou XML, que res.json() transforme en erreur illisible
+ * (Safari : « The string did not match the expected pattern »).
+ */
 async function runQuery(query: string, signal?: AbortSignal): Promise<any> {
-  let lastErr: unknown;
+  const errors: string[] = [];
   for (const url of ENDPOINTS) {
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        body: new URLSearchParams({ data: query }),
-        signal,
-      });
-      if (!res.ok) throw new Error(`Overpass ${res.status}`);
-      return await res.json();
-    } catch (e) {
-      if ((e as Error).name === "AbortError") throw e;
-      lastErr = e;
+    const host = new URL(url).host;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: query }), signal });
+        const text = await res.text();
+        if (res.status === 429 || res.status === 504) {
+          errors.push(`${host} ${res.status === 429 ? "trop de requêtes" : "délai dépassé"}`);
+          if (attempt === 0) {
+            await sleep(2500);
+            continue;
+          }
+          break;
+        }
+        if (!res.ok) {
+          errors.push(`${host} HTTP ${res.status}`);
+          break;
+        }
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          errors.push(`${host} réponse non JSON`);
+          break;
+        }
+        if (typeof json.remark === "string" && /runtime error|timed out|out of memory/i.test(json.remark)) {
+          errors.push(`${host} ${json.remark.slice(0, 80)}`);
+          break;
+        }
+        return json;
+      } catch (e) {
+        if ((e as Error).name === "AbortError") throw e;
+        errors.push(`${host} injoignable`);
+        break;
+      }
     }
   }
-  throw lastErr;
+  throw new Error(errors.join(" ; "));
 }
 
 export function parseHeight(tags: Record<string, string> | undefined, fallback = DEFAULT_BUILDING_HEIGHT) {
