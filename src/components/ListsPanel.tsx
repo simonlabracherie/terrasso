@@ -4,6 +4,7 @@ import { VenueMatcher, parseTakeoutCSV, parseTakeoutJSON } from "../lib/takeout"
 import type { UserData } from "../lib/storage";
 import { exportUserData } from "../lib/storage";
 import ValidationPanel from "./ValidationPanel";
+import { CloseIcon } from "./Icons";
 import { DAILY_GOOGLE_LIMIT, googleCallsToday } from "../lib/google";
 
 interface Props {
@@ -52,7 +53,7 @@ export default function ListsPanel(p: Props) {
       <div className="modal-card">
         <div className="detail-head">
           <h2>Listes Google Maps</h2>
-          <button className="ghost" onClick={p.onClose} aria-label="Fermer">✕</button>
+          <button className="icon-btn" onClick={p.onClose} aria-label="Fermer"><CloseIcon /></button>
         </div>
         <p className="small">
           Google n'expose pas d'API pour les listes enregistrées. Exporte-les via{" "}

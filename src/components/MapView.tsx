@@ -29,8 +29,8 @@ interface Props {
   onVenues: (v: Venue[]) => void;
 }
 
-/** Style vectoriel gratuit, sans clé : OpenFreeMap (schéma OpenMapTiles, couche "building" avec render_height). */
-const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+/** Style vectoriel gratuit, sans clé : OpenFreeMap « Positron » (gris clair, épuré ; schéma OpenMapTiles). */
+const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 /** Zoom minimal pour lire les bâtiments des tuiles (la couche building existe dès z13, complète à z14). */
 export const BUILDINGS_MIN_ZOOM = 14;
 /** OpenMapTiles met 5 m quand OSM ne donne ni hauteur ni étages : on remplace par notre hauteur par défaut. */
@@ -91,7 +91,7 @@ export default function MapView(p: Props) {
       pitchWithRotate: false,
       attributionControl: { compact: true },
     });
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     m.touchZoomRotate.disableRotation();
     map.current = m;
 
@@ -176,14 +176,14 @@ export default function MapView(p: Props) {
             source: vectorSource.current,
             "source-layer": "building",
             minzoom: 14,
-            paint: { "fill-color": "#e7e0d2", "fill-outline-color": "#cfc5b0", "fill-opacity": 1 },
+            paint: { "fill-color": "#e6e7eb", "fill-outline-color": "#d3d5db", "fill-opacity": 1 },
           },
         );
       }
       // Ombres portées au sol : au-dessus de tout le fond de carte (routes, bâtiments du style),
       // juste sous nos emprises de bâtiments, pour qu'elles se lisent sur la chaussée et les trottoirs.
       m.addLayer(
-        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#1b2440", "fill-opacity": 0.28 } },
+        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#27324a", "fill-opacity": 0.2 } },
         m.getLayer("buildings-flat") ? "buildings-flat" : undefined,
       );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
@@ -192,8 +192,8 @@ export default function MapView(p: Props) {
         type: "fill",
         source: "terraces",
         paint: {
-          "fill-color": ["match", ["get", "state"], "sun", "#f2a900", "partial", "#e3c463", "overcast", "#c2bba9", "shade", "#6b7a8f", "night", "#2d3a5a", "#c8c2b4"],
-          "fill-opacity": 0.75,
+          "fill-color": ["match", ["get", "state"], "sun", "#ffb800", "partial", "#ffd866", "overcast", "#c9ccd3", "shade", "#5b6578", "night", "#2a3142", "#c9ccd3"],
+          "fill-opacity": 0.85,
           "fill-outline-color": "#ffffff",
         },
       });
@@ -210,19 +210,19 @@ export default function MapView(p: Props) {
         type: "circle",
         source: "venues",
         paint: {
-          "circle-radius": ["case", ["get", "sel"], 11, ["any", ["get", "fav"], ["get", "listed"]], 8, 6.5],
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, ["case", ["get", "sel"], 8, 4], 17, ["case", ["get", "sel"], 12, 8]],
           "circle-color": [
             "match",
             ["get", "state"],
-            "sun", "#f2a900",
-            "partial", "#e3c463",
-            "overcast", "#c2bba9",
-            "shade", "#6b7a8f",
-            "night", "#2d3a5a",
-            "#9aa3ad",
+            "sun", "#ffb800",
+            "partial", "#ffd866",
+            "overcast", "#b9bdc7",
+            "shade", "#5b6578",
+            "night", "#2a3142",
+            "#b9bdc7",
           ],
-          "circle-stroke-color": ["case", ["get", "sel"], "#111111", ["get", "fav"], "#d6336c", ["get", "listed"], "#7a3cff", "#ffffff"],
-          "circle-stroke-width": ["case", ["any", ["get", "sel"], ["get", "fav"], ["get", "listed"]], 3, 1.5],
+          "circle-stroke-color": ["case", ["get", "sel"], "#111318", ["get", "fav"], "#e5484d", ["get", "listed"], "#7a3cff", "#ffffff"],
+          "circle-stroke-width": ["case", ["get", "sel"], 3.5, ["any", ["get", "fav"], ["get", "listed"]], 2.5, 2],
           "circle-pitch-alignment": "viewport",
         },
       });
@@ -239,7 +239,7 @@ export default function MapView(p: Props) {
           "text-font": ["Noto Sans Regular"],
           "text-optional": true,
         },
-        paint: { "text-color": "#222", "text-halo-color": "#fff", "text-halo-width": 1.5 },
+        paint: { "text-color": "#1c1f26", "text-halo-color": "#ffffff", "text-halo-width": 1.6 },
       });
       m.on("click", "venues", (e) => {
         const id = e.features?.[0]?.properties?.id;
@@ -253,12 +253,22 @@ export default function MapView(p: Props) {
       readBuildings();
       readVenues();
     });
+    // Le panneau recouvre une partie de la carte : on décale le centre utile en conséquence.
+    const pad = () =>
+      m.setPadding(
+        window.matchMedia("(max-width: 760px)").matches
+          ? { top: 0, left: 0, right: 0, bottom: Math.round(window.innerHeight * 0.45) }
+          : { top: 0, left: 424, right: 0, bottom: 0 },
+      );
+    pad();
+    window.addEventListener("resize", pad);
     m.on("moveend", emit);
     m.on("idle", () => {
       readBuildings();
       readVenues();
     });
     return () => {
+      window.removeEventListener("resize", pad);
       m.remove();
       map.current = null;
       ready.current = false;

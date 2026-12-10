@@ -3,6 +3,7 @@ import type { BeerPrice, GoogleRating, SavedList, SunInfo, Terrace, Venue } from
 import { KIND_LABEL } from "../lib/overpass";
 import { googleMapsSearchUrl } from "../lib/google";
 import { fmtPrice, sunLabel } from "./format";
+import { BackIcon, ExposureIcon, HeartIcon, StarIcon } from "./Icons";
 import type { CommunityPrice } from "../lib/backend";
 import type { Observation } from "../lib/validation";
 import { OBS_LABEL } from "../lib/validation";
@@ -66,63 +67,56 @@ export default function VenueDetail(p: Props) {
   return (
     <div className="detail">
       <div className="detail-head">
-        <button className="ghost" onClick={p.onClose} aria-label="Retour à la liste">← Liste</button>
-        <button className={p.isFavorite ? "fav on" : "fav"} onClick={p.onToggleFavorite} aria-pressed={p.isFavorite}>
-          {p.isFavorite ? "♥ Favori" : "♡ Ajouter aux favoris"}
+        <button className="icon-btn" onClick={p.onClose} aria-label="Retour à la liste">
+          <BackIcon />
+        </button>
+        <div className="dh-title">
+          <h2>{v.name}</h2>
+          <p className="sub">
+            {KIND_LABEL[v.kind]}
+            {v.cuisine ? ` · ${v.cuisine.replace(/;/g, ", ").replace(/_/g, " ")}` : ""}
+            {v.address ? ` · ${v.address}` : ""}
+          </p>
+        </div>
+        <button
+          className={p.isFavorite ? "icon-btn fav on" : "icon-btn fav"}
+          onClick={p.onToggleFavorite}
+          aria-pressed={p.isFavorite}
+          aria-label={p.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+        >
+          <HeartIcon filled={p.isFavorite} />
         </button>
       </div>
-      <h2>{v.name}</h2>
-      <p className="muted">
-        {KIND_LABEL[v.kind]}
-        {v.cuisine ? ` · ${v.cuisine.replace(/;/g, ", ")}` : ""}
-        {v.address ? ` · ${v.address}` : ""}
-      </p>
 
-      <div className={`sunbox ${p.sun?.exposure ?? p.sun?.state ?? "unknown"}`}>
-        <strong>{p.sun ? sunLabel(p.sun) : "Bâtiments en cours de chargement (zoome si besoin)…"}</strong>
-        {p.sun && p.sun.state !== "night" && (
-          <div className="small">
-            Exposition : {p.sun.state === "sun" ? `${Math.round((p.sun.sunShare ?? 1) * 100)} % de la terrasse dégagée` : "masquée par les immeubles"}
-            {" · "}
-            Météo : {p.sun.pSun != null ? `soleil ${Math.round(p.sun.pSun * 100)} % du temps cette heure-ci` : p.cloud != null ? `nuages ${Math.round(p.cloud)} %` : "inconnue"}
-          </div>
-        )}
-        {p.verdict && <div className="verdict">{p.verdict}</div>}
-        {p.terraces.length === 0 && (
-          <div className="small">
-            Terrasse : {v.outdoorSeating === true ? "oui (OSM)" : v.outdoorSeating === false ? "non (OSM)" : "inconnue"}
-          </div>
-        )}
+      <div className={`hero ${p.sun?.exposure ?? p.sun?.state ?? "unknown"}`}>
+        <span className="hero-badge">
+          <ExposureIcon state={p.sun?.exposure ?? p.sun?.state} size={24} />
+        </span>
+        <div className="hero-text">
+          <strong className="hero-title">{p.sun ? sunLabel(p.sun) : "Calcul du soleil en cours…"}</strong>
+          {p.sun && p.sun.state !== "night" && (
+            <div className="facts">
+              <span>
+                {p.sun.state === "sun" ? `Terrasse dégagée à ${Math.round((p.sun.sunShare ?? 1) * 100)} %` : "Masquée par les immeubles"}
+              </span>
+              <span>
+                {p.sun.pSun != null
+                  ? `Soleil ${Math.round(p.sun.pSun * 100)} % de l'heure`
+                  : p.cloud != null
+                    ? `Nuages ${Math.round(p.cloud)} %`
+                    : "Météo inconnue"}
+              </span>
+            </div>
+          )}
+          {p.verdict && <div className="verdict">{p.verdict}</div>}
+          {p.terraces.length === 0 && (
+            <div className="facts">
+              <span>Terrasse {v.outdoorSeating === true ? "signalée (OSM)" : v.outdoorSeating === false ? "absente (OSM)" : "non confirmée"}</span>
+            </div>
+          )}
+        </div>
       </div>
 
-      <section className="verify">
-        <h3>Vérifier sur place</h3>
-        {p.sun?.state === "night" ? (
-          <p className="small muted">Le soleil est couché : rien à vérifier pour l'instant.</p>
-        ) : p.canObserve ? (
-          <>
-            <p className="small muted">Tu es devant la terrasse ? Dis ce que tu vois, ça mesure la précision de l'app.</p>
-            <div className="row wrap">
-              {(["sun", "partial", "shade"] as const).map((k) => (
-                <button key={k} className={`obs-btn ${k}`} onClick={() => setLastObs(p.onObserve(k))}>
-                  {OBS_LABEL[k]}
-                </button>
-              ))}
-            </div>
-            {lastObs && (
-              <p className="small">
-                Enregistré : vu {OBS_LABEL[lastObs.observed].toLowerCase()}, l'app prédisait{" "}
-                {lastObs.predicted === "sun" ? "du soleil" : lastObs.predicted === "shade" ? "de l'ombre" : "la nuit ou rien"}
-                {lastObs.predicted === lastObs.observed ? " ✓" : ""}.
-                {lastObs.pSun != null && lastObs.pSun < 0.2 && " Ciel couvert : on ne voit pas les ombres, cette observation ne compte pas dans la précision."}
-              </p>
-            )}
-            {p.observationCount > 0 && !lastObs && <p className="small muted">{p.observationCount} observation(s) déjà faites ici.</p>}
-          </>
-        ) : (
-          <p className="small muted">Repasse en mode « Maintenant » pour enregistrer une observation.</p>
-        )}
-      </section>
 
       {p.terraces.length > 0 && (
         <section>
@@ -181,7 +175,7 @@ export default function VenueDetail(p: Props) {
       <section>
         <h3>Notes</h3>
         <div className="row wrap">
-          <span>Ma note :</span>
+          <span className="label">Ma note</span>
           {[1, 2, 3, 4, 5].map((n) => (
             <button
               key={n}
@@ -189,7 +183,7 @@ export default function VenueDetail(p: Props) {
               onClick={() => p.onSetMyRating(p.myRating === n ? null : n)}
               aria-label={`${n} sur 5`}
             >
-              ★
+              <StarIcon size={22} filled={!!p.myRating && n <= p.myRating} />
             </button>
           ))}
         </div>
@@ -230,6 +224,35 @@ export default function VenueDetail(p: Props) {
           <p>{p.lists.map((l) => l.name).join(", ")}</p>
         </section>
       )}
+
+      <section className="verify">
+        <h3>Vérifier sur place</h3>
+        {p.sun?.state === "night" ? (
+          <p className="small muted">Le soleil est couché : rien à vérifier pour l'instant.</p>
+        ) : p.canObserve ? (
+          <>
+            <p className="small muted">Tu es devant la terrasse ? Dis ce que tu vois, ça mesure la précision de l'app.</p>
+            <div className="row wrap">
+              {(["sun", "partial", "shade"] as const).map((k) => (
+                <button key={k} className={`obs-btn ${k}`} onClick={() => setLastObs(p.onObserve(k))}>
+                  {OBS_LABEL[k]}
+                </button>
+              ))}
+            </div>
+            {lastObs && (
+              <p className="small">
+                Enregistré : vu {OBS_LABEL[lastObs.observed].toLowerCase()}, l'app prédisait{" "}
+                {lastObs.predicted === "sun" ? "du soleil" : lastObs.predicted === "shade" ? "de l'ombre" : "la nuit ou rien"}
+                {lastObs.predicted === lastObs.observed ? " ✓" : ""}.
+                {lastObs.pSun != null && lastObs.pSun < 0.2 && " Ciel couvert : on ne voit pas les ombres, cette observation ne compte pas dans la précision."}
+              </p>
+            )}
+            {p.observationCount > 0 && !lastObs && <p className="small muted">{p.observationCount} observation(s) déjà faites ici.</p>}
+          </>
+        ) : (
+          <p className="small muted">Repasse en mode « Maintenant » pour enregistrer une observation.</p>
+        )}
+      </section>
 
       <section className="links">
         <a href={p.google?.mapsUrl ?? googleMapsSearchUrl(v, p.google?.placeId)} target="_blank" rel="noreferrer">

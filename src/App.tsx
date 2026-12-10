@@ -4,6 +4,7 @@ import WeatherStrip from "./components/WeatherStrip";
 import VenueDetail from "./components/VenueDetail";
 import ListsPanel from "./components/ListsPanel";
 import { fmtPrice, sunLabel } from "./components/format";
+import { ExposureIcon, GearIcon, HeartIcon, LocateIcon, SearchIcon, StarIcon, SunIcon } from "./components/Icons";
 import { BBox, KIND_LABEL, expandBBox } from "./lib/overpass";
 import { ShadowEngine, Timeline, computeTimeline, infoFromTimeline, sunTimes } from "./lib/sun";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
@@ -706,138 +707,221 @@ export default function App() {
   const activeList = data.lists.find((l) => l.id === activeListId) ?? null;
   const externalPins = activeList ? (listMatches.unmatched.get(activeList.id) ?? []).filter((it) => it.lat != null) : [];
 
+  /* ---------- Panneau glissant (mobile) ---------- */
+  const [sheet, setSheet] = useState<"peek" | "half" | "full">("half");
+  const sheetRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; h: number; moved: boolean } | null>(null);
+  const mobile = () => window.matchMedia("(max-width: 760px)").matches;
+  const snaps = () => ({ peek: 184, half: Math.round(window.innerHeight * 0.5), full: window.innerHeight - 56 });
+  const onGrabDown = (e: React.PointerEvent) => {
+    const el = sheetRef.current;
+    if (!el || !mobile()) return;
+    drag.current = { y: e.clientY, h: el.getBoundingClientRect().height, moved: false };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    el.style.transition = "none";
+  };
+  const onGrabMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    const el = sheetRef.current;
+    if (!d || !el) return;
+    const dy = d.y - e.clientY;
+    if (Math.abs(dy) > 4) d.moved = true;
+    el.style.height = `${Math.max(120, Math.min(snaps().full, d.h + dy))}px`;
+  };
+  const onGrabUp = () => {
+    const d = drag.current;
+    const el = sheetRef.current;
+    drag.current = null;
+    if (!d || !el) return;
+    const h = el.getBoundingClientRect().height;
+    el.style.transition = "";
+    el.style.height = "";
+    if (!d.moved) {
+      setSheet((x) => (x === "peek" ? "half" : x === "half" ? "full" : "peek"));
+      return;
+    }
+    const s = snaps();
+    const best = (Object.entries(s) as [typeof sheet, number][]).sort((a, b) => Math.abs(a[1] - h) - Math.abs(b[1] - h))[0][0];
+    setSheet(best);
+  };
+
+  useEffect(() => {
+    if (selectedId) bodyRef.current?.querySelector(".detail")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [selectedId]);
+
+  const sunPct = (d: Date) => Math.max(0, Math.min(100, ((d.getTime() - dayStart.getTime()) / 864e5) * 100));
+  const track = `linear-gradient(90deg, var(--night-track) 0%, var(--night-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunset)}%, var(--night-track) ${sunPct(st.sunset)}%)`;
+  const fmtHM = (d: Date) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
   return (
     <div className="app">
-      <aside className="side">
-        <header className="brand">
-          <h1>Terrasso</h1>
-          <div className="row">
-            <button onClick={() => setPanel(true)}>Listes et réglages</button>
-            <span className={`sync ${sync}`} title={syncError ?? undefined}>
+      <aside ref={sheetRef} className={`sheet ${sheet}`} aria-label="Terrasses">
+        <div
+          className="grab"
+          onPointerDown={onGrabDown}
+          onPointerMove={onGrabMove}
+          onPointerUp={onGrabUp}
+          onPointerCancel={onGrabUp}
+        >
+          <span className="handle" aria-hidden />
+        </div>
+
+        <header className="top">
+          <div className="brand">
+            <span className="logo" aria-hidden><SunIcon size={16} /></span>
+            <h1>Terrasso</h1>
+            <span className={`sync ${sync}`} title={syncError ?? (sync === "on" ? "Prix et favoris synchronisés" : undefined)}>
               {sync === "on" ? "Synchro" : sync === "connecting" ? "Connexion…" : sync === "error" ? "Hors ligne" : "Local"}
             </span>
-            <button
-              onClick={() =>
-                navigator.geolocation?.getCurrentPosition(
-                  (pos) => setFlyTo({ lat: pos.coords.latitude, lng: pos.coords.longitude, zoom: 17, nonce: Date.now() }),
-                  () => setStatus("Géolocalisation refusée ou indisponible."),
-                )
-              }
-            >
-              Autour de moi
-            </button>
+          </div>
+          <div className="search">
+            <SearchIcon size={18} />
+            <input
+              type="search"
+              placeholder="Rechercher un bar, une cuisine…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onFocus={() => setSheet("full")}
+              aria-label="Rechercher"
+            />
           </div>
         </header>
 
-        <div className="timebar">
-          <div className="row wrap">
-            <input type="date" value={localDateStr(time)} onChange={(e) => setDay(e.target.value)} aria-label="Jour" />
-            <strong className="clock">{time.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</strong>
-            <button className={live ? "chip on" : "chip"} onClick={() => setLive(true)}>Maintenant</button>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1439}
-            step={15}
-            value={minutesOfDay}
-            onChange={(e) => setMinutes(Number(e.target.value))}
-            aria-label="Heure"
-          />
-          <div className="small muted">
-            Lever {st.sunrise.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} · coucher{" "}
-            {st.sunset.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
-          </div>
-        </div>
+        <div className="body" ref={bodyRef}>
+          <section className="timecard" aria-label="Heure">
+            <div className="tc-top">
+              <input className="date" type="date" value={localDateStr(time)} onChange={(e) => setDay(e.target.value)} aria-label="Jour" />
+              <strong className="clock">{fmtHM(time)}</strong>
+              <button className={live ? "now on" : "now"} onClick={() => setLive(true)}>Maintenant</button>
+            </div>
+            <input
+              className="slider"
+              type="range"
+              min={0}
+              max={1439}
+              step={15}
+              value={minutesOfDay}
+              style={{ background: track }}
+              onChange={(e) => setMinutes(Number(e.target.value))}
+              aria-label="Heure"
+            />
+            <div className="tc-foot">
+              <span>Lever {fmtHM(st.sunrise)}</span>
+              <span>Coucher {fmtHM(st.sunset)}</span>
+            </div>
+          </section>
 
-        <WeatherStrip
-          weather={weather}
-          time={time}
-          live={live}
-          onPick={(d) => {
-            setLive(false);
-            setTime(d);
-          }}
-        />
-
-        {(loading || status) && (
-          <p className="status small">
-            {loading && <span className="spinner" aria-hidden />}
-            {status}
-          </p>
-        )}
-
-        {selected ? (
-          <VenueDetail
-            key={selected.id}
-            venue={selected}
-            sun={sun.get(selected.id) ?? sunFor(selected)}
-            terraces={(terracesByVenue.get(selected.id) ?? []).map((t) => {
-              const sh = shapeOf(t);
-              return { t, share: sh && engine && !t.closed ? engine.shareAt(sh.samples, time).share : undefined };
-            })}
-            cloud={cloud}
-            verdict={terraceVerdict((sun.get(selected.id) ?? sunFor(selected))?.exposure, wx)}
-            isFavorite={favorites.has(selected.id)}
-            price={data.prices[selected.id]}
-            community={community.get(selected.id)}
-            syncOn={sync === "on"}
-            myRating={data.myRatings[selected.id]}
-            google={google[selected.id]}
-            googleEnabled={!!data.settings.googleApiKey}
-            lists={data.lists.filter((l) => listMatches.byList.get(l.id)?.has(selected.id))}
-            onClose={() => setSelectedId(null)}
-            onToggleFavorite={() => toggleFav(selected.id)}
-            onSetPrice={async (p) => {
-              update((d) => {
-                const prices = { ...d.prices };
-                if (p) prices[selected.id] = p;
-                else delete prices[selected.id];
-                return { ...d, prices };
-              });
-              if (p && sync === "on") {
-                await submitPrice(selected, p.pint, p.happyHour, p.volumeCl ?? 50);
-                if (view) refreshPrices(view.bbox);
-              }
+          <WeatherStrip
+            key={selected ? "detail" : "list"}
+            defaultOpen={!selected && !window.matchMedia("(max-width: 760px)").matches}
+            weather={weather}
+            time={time}
+            live={live}
+            onPick={(d) => {
+              setLive(false);
+              setTime(d);
             }}
-            onSetMyRating={(r) =>
-              update((d) => {
-                const myRatings = { ...d.myRatings };
-                if (r) myRatings[selected.id] = r;
-                else delete myRatings[selected.id];
-                return { ...d, myRatings };
-              })
-            }
-            onFetchGoogle={() => fetchGoogle(selected)}
-            canObserve={live}
-            observationCount={data.observations.filter((o) => o.venueId === selected.id).length}
-            onObserve={(obs) => addObservation(selected, obs)}
           />
-        ) : (
-          <>
-            <div className="controls">
-              <input type="search" placeholder="Nom, cuisine…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" />
-              <div className="row wrap">
-                <label className="inline">
-                  Trier par
+
+          {(loading || status) && (
+            <p className="status">
+              {loading && <span className="spinner" aria-hidden />}
+              {status}
+            </p>
+          )}
+
+          {selected ? (
+            <VenueDetail
+              key={selected.id}
+              venue={selected}
+              sun={sun.get(selected.id) ?? sunFor(selected)}
+              terraces={(terracesByVenue.get(selected.id) ?? []).map((t) => {
+                const sh = shapeOf(t);
+                return { t, share: sh && engine && !t.closed ? engine.shareAt(sh.samples, time).share : undefined };
+              })}
+              cloud={cloud}
+              verdict={terraceVerdict((sun.get(selected.id) ?? sunFor(selected))?.exposure, wx)}
+              isFavorite={favorites.has(selected.id)}
+              price={data.prices[selected.id]}
+              community={community.get(selected.id)}
+              syncOn={sync === "on"}
+              myRating={data.myRatings[selected.id]}
+              google={google[selected.id]}
+              googleEnabled={!!data.settings.googleApiKey}
+              lists={data.lists.filter((l) => listMatches.byList.get(l.id)?.has(selected.id))}
+              onClose={() => setSelectedId(null)}
+              onToggleFavorite={() => toggleFav(selected.id)}
+              onSetPrice={async (p) => {
+                update((d) => {
+                  const prices = { ...d.prices };
+                  if (p) prices[selected.id] = p;
+                  else delete prices[selected.id];
+                  return { ...d, prices };
+                });
+                if (p && sync === "on") {
+                  await submitPrice(selected, p.pint, p.happyHour, p.volumeCl ?? 50);
+                  if (view) refreshPrices(view.bbox);
+                }
+              }}
+              onSetMyRating={(r) =>
+                update((d) => {
+                  const myRatings = { ...d.myRatings };
+                  if (r) myRatings[selected.id] = r;
+                  else delete myRatings[selected.id];
+                  return { ...d, myRatings };
+                })
+              }
+              onFetchGoogle={() => fetchGoogle(selected)}
+              canObserve={live}
+              observationCount={data.observations.filter((o) => o.venueId === selected.id).length}
+              onObserve={(obs) => addObservation(selected, obs)}
+            />
+          ) : (
+            <>
+              <div className="filters" role="toolbar" aria-label="Filtres">
+                <label className="chip select">
+                  <span className="sr">Trier par</span>
                   <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                    <option value="sun">Soleil</option>
-                    <option value="beer">Prix de la pinte</option>
-                    <option value="rating">Note</option>
-                    <option value="distance">Distance</option>
-                    <option value="name">Nom</option>
+                    <option value="sun">Trier : soleil</option>
+                    <option value="beer">Trier : prix</option>
+                    <option value="rating">Trier : note</option>
+                    <option value="distance">Trier : distance</option>
+                    <option value="name">Trier : nom</option>
                   </select>
                 </label>
-                <label className="inline">
-                  Pinte max (€)
-                  <input className="narrow" inputMode="decimal" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="—" />
+                <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
+                  <SunIcon size={15} /> Au soleil
+                </button>
+                <button className={onlyFav ? "chip on" : "chip"} onClick={() => setOnlyFav((x) => !x)} aria-pressed={onlyFav}>
+                  <HeartIcon size={15} filled={onlyFav} /> Favoris{data.favorites.length ? ` ${data.favorites.length}` : ""}
+                </button>
+                <label className={maxPrice ? "chip on price-chip" : "chip price-chip"}>
+                  Pinte ≤
+                  <input inputMode="decimal" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="—" aria-label="Prix maximum de la pinte" />
+                  €
                 </label>
+                <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)} aria-pressed={showShadows}>
+                  Ombres
+                </button>
+                {data.lists.length > 0 && (
+                  <label className={activeListId ? "chip select on" : "chip select"}>
+                    <span className="sr">Liste Google</span>
+                    <select value={activeListId ?? ""} onChange={(e) => setActiveListId(e.target.value || null)}>
+                      <option value="">Toutes les listes</option>
+                      {data.lists.map((l) => (
+                        <option key={l.id} value={l.id}>{l.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
-              <div className="row wrap">
+              <div className="filters kinds" role="toolbar" aria-label="Types d'établissement">
                 {ALL_KINDS.map((k) => (
                   <button
                     key={k}
-                    className={kinds.has(k) ? "chip on" : "chip"}
+                    className={kinds.has(k) ? "chip soft on" : "chip soft"}
+                    aria-pressed={kinds.has(k)}
                     onClick={() =>
                       setKinds((s) => {
                         const n = new Set(s);
@@ -850,100 +934,111 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div className="row wrap">
-                <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)}>Au soleil</button>
-                <button className={onlyFav ? "chip on" : "chip"} onClick={() => setOnlyFav((x) => !x)}>Favoris ({data.favorites.length})</button>
-                <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)}>Ombres</button>
-                {data.lists.length > 0 && (
-                  <select value={activeListId ?? ""} onChange={(e) => setActiveListId(e.target.value || null)} aria-label="Liste Google">
-                    <option value="">Toutes les listes</option>
-                    {data.lists.map((l) => (
-                      <option key={l.id} value={l.id}>{l.name}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && (
-                <p className="small muted">Zoome davantage pour afficher les ombres des immeubles.</p>
-              )}
-              {showShadows && view && view.zoom >= SHADOW_MIN_ZOOM && !engine && (
-                <p className="small muted">Ombres : chargement des immeubles…</p>
-              )}
+              {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les ombres des immeubles.</p>}
               {sort === "rating" && data.settings.googleApiKey && (
-                <button disabled={bulk} onClick={fetchGoogleBulk}>
-                  {bulk ? "Récupération…" : "Notes Google des 10 premiers (compte dans la limite du jour)"}
+                <button className="btn ghost wide" disabled={bulk} onClick={fetchGoogleBulk}>
+                  {bulk ? "Récupération…" : "Notes Google des 10 premiers"}
                 </button>
               )}
-            </div>
 
-            <p className="small muted pad">{sorted.length} résultats · {venues.size} lieux {view && staticData && inBBox(view.center, staticData.file.bounds)
-                ? ` · profils d'horizon du serveur (IGN BD TOPO), données du ${new Date(staticData.file.generatedAt).toLocaleDateString("fr-FR")}`
-                : ` · ${engineInput.length} bâtiments · hauteurs ${bdBuildings.size ? "IGN BD TOPO" : bdError ? `des tuiles (IGN indisponible : ${bdError})` : "des tuiles"}`}
-              {computing > 0 && ` · calcul du soleil (${computing} restants)`}</p>
+              <div className="count">
+                <strong>{sorted.length}</strong> terrasses
+                {computing > 0 && <span className="muted"> · calcul du soleil…</span>}
+              </div>
 
-            <ul className="results">
-              {sorted.slice(0, 200).map((v) => {
-                const s = sun.get(v.id);
-                const pr = priceOf(v.id);
-                const r = ratingOf(v.id);
-                return (
-                  <li key={v.id}>
-                    <button
-                      className="result"
-                      onClick={() => {
-                        setSelectedId(v.id);
-                        setFlyTo({ lat: v.lat, lng: v.lng, nonce: Date.now() });
-                      }}
-                    >
-                      <span className={`dot ${s?.exposure ?? s?.state ?? "unknown"}`} aria-hidden />
-                      <span className="grow">
-                        <span className="name">
-                          {favorites.has(v.id) && <span className="heart">♥ </span>}
-                          {v.name}
+              <ul className="results">
+                {sorted.slice(0, 200).map((v) => {
+                  const s = sun.get(v.id);
+                  const st2 = s?.exposure ?? s?.state ?? "unknown";
+                  const pr = priceOf(v.id);
+                  const r = ratingOf(v.id);
+                  return (
+                    <li key={v.id}>
+                      <button
+                        className="result"
+                        onClick={() => {
+                          setSelectedId(v.id);
+                          setFlyTo({ lat: v.lat, lng: v.lng, nonce: Date.now() });
+                          setSheet((x) => (x === "peek" ? "half" : x));
+                        }}
+                      >
+                        <span className={`badge ${st2}`}>
+                          <ExposureIcon state={st2} />
                         </span>
-                        <span className="small muted">
-                          {KIND_LABEL[v.kind]}
-                          {s ? ` · ${sunLabel(s)}` : ""}
-                        </span>
-                      </span>
-                      <span className="meta">
-                        {pr && (
-                          <span className="price" title={pr.n ? `Médiane de ${pr.n} prix (50 cl)` : "Ton prix"}>
-                            {fmtPrice(Math.round(pr.value * 100) / 100)}
-                            {pr.n > 0 && <span className="tiny muted"> ({pr.n})</span>}
+                        <span className="mid">
+                          <span className="name">
+                            {v.name}
+                            {favorites.has(v.id) && <HeartIcon size={13} filled className="fav-mark" />}
                           </span>
-                        )}
-                        {r != null && <span className="small">★ {r.toFixed(1)}</span>}
-                        {sort === "distance" && view && (
-                          <span className="small muted">{Math.round(distanceM(view.center.lat, view.center.lng, v.lat, v.lng))} m</span>
-                        )}
-                      </span>
-                    </button>
+                          <span className="sub">{s ? sunLabel(s) : KIND_LABEL[v.kind]}</span>
+                        </span>
+                        <span className="right">
+                          {pr ? (
+                            <span className="price" title={pr.n ? `Médiane de ${pr.n} prix, ramenée à 50 cl` : "Ton prix"}>
+                              {fmtPrice(Math.round(pr.value * 100) / 100)}
+                            </span>
+                          ) : (
+                            <span className="kind">{KIND_LABEL[v.kind]}</span>
+                          )}
+                          {r != null ? (
+                            <span className="rating">
+                              <StarIcon size={12} filled /> {r.toFixed(1)}
+                            </span>
+                          ) : sort === "distance" && view ? (
+                            <span className="dist">{Math.round(distanceM(view.center.lat, view.center.lng, v.lat, v.lng))} m</span>
+                          ) : pr?.n ? (
+                            <span className="dist">{pr.n} avis</span>
+                          ) : null}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {sorted.length === 0 && !loading && (
+                  <li className="empty">
+                    {onlyFav || activeListId
+                      ? "Aucun lieu correspondant ici. Déplace la carte vers ces lieux."
+                      : view && view.zoom < MIN_ZOOM_LOAD
+                        ? "Zoome sur un quartier pour voir ses terrasses."
+                        : "Aucune terrasse dans cette zone."}
                   </li>
-                );
-              })}
-              {sorted.length === 0 && !loading && (
-                <li className="empty muted">
-                  {onlyFav || activeListId
-                    ? "Aucun lieu correspondant dans les zones chargées. Déplace la carte vers ces lieux pour les charger."
-                    : "Aucun résultat dans cette zone."}
-                </li>
+                )}
+              </ul>
+              {activeList && (listMatches.unmatched.get(activeList.id)?.length ?? 0) > 0 && (
+                <p className="hint">
+                  {listMatches.unmatched.get(activeList.id)!.length} lieux de « {activeList.name} » pas encore rapprochés (zone non chargée ou
+                  absents d'OSM). Ceux qui ont des coordonnées apparaissent en violet sur la carte.
+                </p>
               )}
-            </ul>
-            {activeList && (listMatches.unmatched.get(activeList.id)?.length ?? 0) > 0 && (
-              <p className="small muted pad">
-                {listMatches.unmatched.get(activeList.id)!.length} lieux de « {activeList.name} » pas encore rapprochés
-                (zone non chargée ou absents d'OSM). Ceux qui ont des coordonnées apparaissent en violet sur la carte.
+              <p className="credits">
+                {view && staticData && inBBox(view.center, staticData.file.bounds)
+                  ? `Profils d'horizon IGN BD TOPO du ${new Date(staticData.file.generatedAt).toLocaleDateString("fr-FR")}. `
+                  : `${engineInput.length} bâtiments, hauteurs ${bdBuildings.size ? "IGN BD TOPO" : bdError ? "des tuiles (IGN indisponible)" : "des tuiles"}. `}
+                Arbres et auvents non pris en compte. Données © OpenStreetMap, Ville de Paris (ODbL), IGN (Licence Ouverte), Open-Meteo.
               </p>
-            )}
-            <p className="small muted pad">
-              Ombres calculées sur les hauteurs IGN BD TOPO (repli : tuiles OpenFreeMap, {data.settings.defaultBuildingHeight} m par
-              défaut). Arbres et auvents non pris en compte. Données : © OpenStreetMap et Ville de Paris (ODbL), IGN BD TOPO
-              (Licence Ouverte), Open-Meteo.
-            </p>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </aside>
+
+      <div className="map-tools">
+        <button className="fab" onClick={() => setPanel(true)} aria-label="Listes et réglages" title="Listes et réglages">
+          <GearIcon />
+        </button>
+        <button
+          className="fab"
+          aria-label="Autour de moi"
+          title="Autour de moi"
+          onClick={() =>
+            navigator.geolocation?.getCurrentPosition(
+              (pos) => setFlyTo({ lat: pos.coords.latitude, lng: pos.coords.longitude, zoom: 17, nonce: Date.now() }),
+              () => setStatus("Géolocalisation refusée ou indisponible."),
+            )
+          }
+        >
+          <LocateIcon />
+        </button>
+      </div>
 
       <main className="mapwrap">
         <MapView
@@ -961,7 +1056,10 @@ export default function App() {
           onBuildings={onBuildings}
           onVenues={onVenues}
           flyTo={flyTo}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            setSelectedId(id);
+            setSheet((x) => (x === "peek" ? "half" : x));
+          }}
           onMove={onMove}
         />
       </main>
