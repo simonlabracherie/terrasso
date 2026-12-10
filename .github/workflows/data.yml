@@ -8,8 +8,8 @@ on:
     - cron: "37 1 * * 1" # lundi 1h37 UTC (2h37 à Paris en hiver)
   workflow_dispatch: # bouton « Run workflow » pour lancer à la main
   push:
-    branches: [main]
-
+    branches: [main, master]
+    
 permissions:
   contents: read
   pages: write
