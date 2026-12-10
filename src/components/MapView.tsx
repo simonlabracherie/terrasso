@@ -164,6 +164,24 @@ export default function MapView(p: Props) {
       vectorSource.current = Object.entries(style.sources).find(([, s]) => s.type === "vector")?.[0] ?? null;
       // On remplace les bâtiments 3D du style par les nôtres (même hauteur que le moteur d'ombres).
       for (const l of style.layers) if (l.type === "fill-extrusion") m.removeLayer(l.id);
+      // Fond Positron réchauffé : terre crème, eau bleue, parcs verts, routes blanches.
+      for (const l of m.getStyle().layers) {
+        const id = l.id.toLowerCase();
+        try {
+          if (l.type === "background") m.setPaintProperty(l.id, "background-color", "#f7f1e6");
+          else if (l.type === "fill" && /water/.test(id)) m.setPaintProperty(l.id, "fill-color", "#a9d4f2");
+          else if (l.type === "line" && /waterway/.test(id)) m.setPaintProperty(l.id, "line-color", "#a9d4f2");
+          else if (l.type === "fill" && /park|wood|grass|forest|landcover|cemetery|pitch/.test(id)) {
+            m.setPaintProperty(l.id, "fill-color", "#cfe8b8");
+            m.setPaintProperty(l.id, "fill-opacity", 0.9);
+          } else if (l.type === "fill" && /residential|landuse/.test(id)) m.setPaintProperty(l.id, "fill-color", "#f3ebdd");
+          else if (l.type === "line" && /highway|road|street|tunnel|bridge/.test(id) && !/casing|path|rail/.test(id))
+            m.setPaintProperty(l.id, "line-color", "#ffffff");
+          else if (l.type === "symbol" && /water/.test(id)) m.setPaintProperty(l.id, "text-color", "#3b7fb8");
+        } catch {
+          /* couche sans cette propriété : on garde le style d'origine */
+        }
+      }
   
 
       m.addSource("shadows", { type: "geojson", data: EMPTY });
@@ -176,14 +194,14 @@ export default function MapView(p: Props) {
             source: vectorSource.current,
             "source-layer": "building",
             minzoom: 14,
-            paint: { "fill-color": "#e6e7eb", "fill-outline-color": "#d3d5db", "fill-opacity": 1 },
+            paint: { "fill-color": "#ece0cd", "fill-outline-color": "#ddcdb4", "fill-opacity": 1 },
           },
         );
       }
       // Ombres portées au sol : au-dessus de tout le fond de carte (routes, bâtiments du style),
       // juste sous nos emprises de bâtiments, pour qu'elles se lisent sur la chaussée et les trottoirs.
       m.addLayer(
-        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#27324a", "fill-opacity": 0.2 } },
+        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#3a3f8f", "fill-opacity": 0.22 } },
         m.getLayer("buildings-flat") ? "buildings-flat" : undefined,
       );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
@@ -192,7 +210,7 @@ export default function MapView(p: Props) {
         type: "fill",
         source: "terraces",
         paint: {
-          "fill-color": ["match", ["get", "state"], "sun", "#ffb800", "partial", "#ffd866", "overcast", "#c9ccd3", "shade", "#5b6578", "night", "#2a3142", "#c9ccd3"],
+          "fill-color": ["match", ["get", "state"], "sun", "#ffa600", "partial", "#ffd23f", "overcast", "#a9b8cc", "shade", "#4b5bb0", "night", "#1f2547", "#a9b8cc"],
           "fill-opacity": 0.85,
           "fill-outline-color": "#ffffff",
         },
@@ -214,12 +232,12 @@ export default function MapView(p: Props) {
           "circle-color": [
             "match",
             ["get", "state"],
-            "sun", "#ffb800",
-            "partial", "#ffd866",
-            "overcast", "#b9bdc7",
-            "shade", "#5b6578",
-            "night", "#2a3142",
-            "#b9bdc7",
+            "sun", "#ffa600",
+            "partial", "#ffd23f",
+            "overcast", "#a9b8cc",
+            "shade", "#4b5bb0",
+            "night", "#1f2547",
+            "#a9b8cc",
           ],
           "circle-stroke-color": ["case", ["get", "sel"], "#111318", ["get", "fav"], "#e5484d", ["get", "listed"], "#7a3cff", "#ffffff"],
           "circle-stroke-width": ["case", ["get", "sel"], 3.5, ["any", ["get", "fav"], ["get", "listed"]], 2.5, 2],
@@ -239,7 +257,7 @@ export default function MapView(p: Props) {
           "text-font": ["Noto Sans Regular"],
           "text-optional": true,
         },
-        paint: { "text-color": "#1c1f26", "text-halo-color": "#ffffff", "text-halo-width": 1.6 },
+        paint: { "text-color": "#3a2a14", "text-halo-color": "#ffffff", "text-halo-width": 1.6 },
       });
       m.on("click", "venues", (e) => {
         const id = e.features?.[0]?.properties?.id;
