@@ -4,6 +4,7 @@ import { VenueMatcher, parseTakeoutCSV, parseTakeoutJSON } from "../lib/takeout"
 import type { UserData } from "../lib/storage";
 import { exportUserData } from "../lib/storage";
 import ValidationPanel from "./ValidationPanel";
+import { DAILY_GOOGLE_LIMIT, googleCallsToday } from "../lib/google";
 
 interface Props {
   data: UserData;
@@ -116,7 +117,8 @@ export default function ListsPanel(p: Props) {
         </label>
         <p className="small muted">
           Stockée uniquement dans ce navigateur. Restreins-la par référent HTTP et active « Places API (New) » et « Maps
-          JavaScript API ». Chaque note récupérée est facturée par Google.
+          JavaScript API ». Plafond : {DAILY_GOOGLE_LIMIT} notes par jour sur ce navigateur ({googleCallsToday()} utilisées
+          aujourd'hui), soit moins que les 1 000 gratuites par mois.
         </p>
         <label className="block">
           Hauteur par défaut d'un bâtiment sans tag (m) : {p.data.settings.defaultBuildingHeight}

@@ -40,9 +40,39 @@ export function cachedRating(venueId: string): GoogleRating | undefined {
   return memoryCache.get(venueId);
 }
 
+/**
+ * Plafond quotidien côté app : la clé n'existe que dans ce navigateur, donc compter ici suffit à borner
+ * la facture, même si la console Google ne permet pas de modifier le quota.
+ * 30 / jour × 31 jours = 930 < 1 000 requêtes Text Search Enterprise gratuites par mois.
+ */
+export const DAILY_GOOGLE_LIMIT = 30;
+
+function quotaKey(d = new Date()) {
+  return `terrasso:google-quota:${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+export function googleCallsToday(): number {
+  try {
+    return Number(localStorage.getItem(quotaKey()) ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function countGoogleCall() {
+  try {
+    localStorage.setItem(quotaKey(), String(googleCallsToday() + 1));
+  } catch {
+    /* stockage indisponible : on ne bloque pas */
+  }
+}
+
 export async function fetchGoogleRating(apiKey: string, v: Venue): Promise<GoogleRating> {
   const hit = memoryCache.get(v.id);
   if (hit) return hit;
+  if (googleCallsToday() >= DAILY_GOOGLE_LIMIT)
+    throw new Error(`Limite de ${DAILY_GOOGLE_LIMIT} notes Google par jour atteinte (pour rester gratuit). Réessaie demain.`);
+  countGoogleCall(); // compté avant l'appel : une requête partie est facturée même si elle échoue ensuite
   const google = await loadMaps(apiKey);
   const { Place } = await google.maps.importLibrary("places");
   const { places } = await Place.searchByText({

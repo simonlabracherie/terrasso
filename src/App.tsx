@@ -674,7 +674,7 @@ export default function App() {
   const fetchGoogleBulk = async () => {
     setBulk(true);
     try {
-      for (const v of sorted.slice(0, 20)) if (!cachedRating(v.id)) await fetchGoogle(v);
+      for (const v of sorted.slice(0, 10)) if (!cachedRating(v.id)) await fetchGoogle(v);
     } catch (e) {
       setStatus(`Google : ${(e as Error).message}`);
     } finally {
@@ -871,7 +871,7 @@ export default function App() {
               )}
               {sort === "rating" && data.settings.googleApiKey && (
                 <button disabled={bulk} onClick={fetchGoogleBulk}>
-                  {bulk ? "Récupération…" : "Notes Google des 20 premiers (facturé)"}
+                  {bulk ? "Récupération…" : "Notes Google des 10 premiers (compte dans la limite du jour)"}
                 </button>
               )}
             </div>
