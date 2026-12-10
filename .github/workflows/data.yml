@@ -1,6 +1,6 @@
 # Précalcul hebdomadaire de Paris (lieux, terrasses, hauteurs IGN, profils d'horizon), valable pour
 # n'importe quel jour : le soleil est calculé dans le navigateur. Construit l'app et publie le tout
-# sur GitHub Pages. Gratuit pour un dépôt public.
+# sur GitHub Pages. Gratuit pour un dépôt public. Un push de code réutilise les données en ligne.
 name: Données de la semaine et publication
 
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch: # bouton « Run workflow » pour lancer à la main
   push:
     branches: [main, master]
-    
+
 permissions:
   contents: read
   pages: write
@@ -45,7 +45,20 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
+      # Sur un simple push de code, on réutilise les données déjà publiées (environ 2 min au lieu de 20).
+      # Le recalcul complet n'a lieu que le lundi ou via « Run workflow ».
+      - name: Réutiliser les données publiées
+        id: reuse
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          mkdir -p dist/data/paris
+          url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${{ github.event.repository.name }}/data/paris/venues.json"
+          curl -fsSL --retry 3 "$url" -o dist/data/paris/venues.json
+          node -e "const d=require('./dist/data/paris/venues.json'); if(!d.venues||!d.venues.length) process.exit(1)"
+
       - name: Précalculer Paris
+        if: steps.reuse.outcome != 'success'
         run: npm run data:paris -- --out dist/data/paris
 
       - uses: actions/upload-pages-artifact@v3
