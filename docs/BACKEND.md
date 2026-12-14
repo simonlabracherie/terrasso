@@ -8,7 +8,8 @@ Compter 10 minutes.
 1. **Créer le projet.** Sur supabase.com, crée un compte, puis « New project ». Choisis la région
    « West EU (Paris) » et note le mot de passe de la base (il ne sert pas à l'app).
 2. **Créer les tables.** Dans le projet : « SQL Editor » > « New query », colle tout le contenu de
-   `supabase/migrations/001_init.sql`, puis « Run ». Le script est rejouable sans risque.
+   `supabase/migrations/001_init.sql`, puis « Run ». Recommence avec `002_menu_prices.sql` (prix des menus).
+   Les scripts sont rejouables sans risque.
 3. **Activer la connexion anonyme.** « Authentication » > « Sign In / Providers » : active
    « Allow anonymous sign-ins ». Chaque navigateur reçoit un compte invisible, sans email ni mot de passe.
 4. **Récupérer les clés.** « Project Settings » > « API » (ou « Data API ») : copie « Project URL » et la clé
@@ -22,6 +23,8 @@ Compter 10 minutes.
 |---|---|---|---|
 | `beer_prices` | chaque prix saisi (pinte, happy hour, volume) | tout le monde | l'auteur, 1 prix par lieu toutes les 6 h |
 | `venue_prices` (vue) | médiane 120 jours ramenée à 50 cl, nombre de prix | tout le monde | — |
+| `menu_prices` | chaque menu de restaurant saisi (midi, soir) | tout le monde | l'auteur, 1 saisie par lieu toutes les 6 h |
+| `venue_menus` (vue) | médianes 120 jours, midi et soir | tout le monde | personne |
 | `favorites` | favoris | l'utilisateur seul | l'utilisateur seul |
 | `observations` | vérifications terrain soleil/ombre | l'auteur seul | l'auteur seul |
 

@@ -39,7 +39,7 @@ terrasse) dans `public/data/paris/venues.json`, valable pour n'importe quel jour
 | Hauteurs réelles des bâtiments (France) | IGN BD TOPO® V3 via WFS Géoplateforme, repli sur les tuiles | `src/lib/bdtopo.ts` |
 | Vérification terrain : soleil / mi-ombre / ombre vus sur place, matrice de confusion, export CSV | local + backend | `src/lib/validation.ts`, `docs/validation.R` |
 | Prix communautaires (médiane 120 j ramenée à 50 cl), favoris et observations synchronisés | Supabase, optionnel | `src/lib/backend.ts`, `supabase/migrations/001_init.sql`, `docs/BACKEND.md` |
-| Favoris, prix de la pinte (normal + happy hour), ma note | `localStorage` (cache local, même avec backend) | `src/lib/storage.ts` |
+| Favoris, prix de la pinte (normal + happy hour), prix du menu des restaurants (midi + soir), ma note | `localStorage` (cache local, même avec backend) | `src/lib/storage.ts` |
 | Import des listes Google Maps (Takeout CSV + `Saved Places.json`) et filtre par liste | fichiers utilisateur | `src/lib/takeout.ts` |
 | Notes Google (à la demande) | Maps JS API, classe `Place` | `src/lib/google.ts` |
 | Tri : soleil, prix de la pinte, note, distance, nom | local | `src/App.tsx` |

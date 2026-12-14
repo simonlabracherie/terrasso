@@ -17,14 +17,17 @@ import { sunSteps, timelineFromHorizon } from "./lib/horizon";
 import { fetchBdTopo, inFrance } from "./lib/bdtopo";
 import type { Observation } from "./lib/validation";
 import {
+  CommunityMenu,
   CommunityPrice,
   backendConfigured,
   deleteObservation,
   ensureSession,
+  fetchCommunityMenus,
   fetchCommunityPrices,
   pullFavorites,
   pushFavorite,
   pushObservation,
+  submitMenu,
   submitPrice,
 } from "./lib/backend";
 import { distanceM } from "./lib/geo";
@@ -126,6 +129,7 @@ export default function App() {
   const [sync, setSync] = useState<"local" | "connecting" | "on" | "error">(backendConfigured() ? "connecting" : "local");
   const [syncError, setSyncError] = useState<string | null>(null);
   const [community, setCommunity] = useState<Map<string, CommunityPrice>>(new Map());
+  const [communityMenus, setCommunityMenus] = useState<Map<string, CommunityMenu>>(new Map());
   const loadedCells = useRef(new Set<string>());
   const [view, setView] = useState<MapMove | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -332,6 +336,10 @@ export default function App() {
           }),
         )
         .catch((e) => setSyncError((e as Error).message));
+      // Sans la migration 002, la vue des menus n'existe pas : le reste de l'app continue normalement.
+      fetchCommunityMenus(expandBBox(b, 200))
+        .then((m) => setCommunityMenus((prev) => new Map([...prev, ...m])))
+        .catch(() => undefined);
     },
     [sync],
   );
@@ -351,6 +359,15 @@ export default function App() {
     },
     [community, data.prices],
   );
+
+  /** Menu le moins cher d'un restaurant : médiane communautaire, sinon ma saisie. */
+  const menuOf = (v: Venue): { value: number; n: number } | null => {
+    if (v.kind !== "restaurant") return null;
+    const c = communityMenus.get(v.id);
+    const m = c ?? data.menus[v.id];
+    const value = Math.min(m?.lunch ?? Infinity, m?.dinner ?? Infinity);
+    return Number.isFinite(value) ? { value, n: c?.n ?? 0 } : null;
+  };
 
   /* ---------- Moteur d'ombres ---------- */
   // Les bâtiments arrivent par vagues (tuiles, cellules IGN) : on regroupe les mises à jour pour ne
@@ -854,6 +871,8 @@ export default function App() {
               isFavorite={favorites.has(selected.id)}
               price={data.prices[selected.id]}
               community={community.get(selected.id)}
+              menu={data.menus[selected.id]}
+              communityMenu={communityMenus.get(selected.id)}
               syncOn={sync === "on"}
               myRating={data.myRatings[selected.id]}
               google={google[selected.id]}
@@ -870,6 +889,18 @@ export default function App() {
                 });
                 if (p && sync === "on") {
                   await submitPrice(selected, p.pint, p.happyHour, p.volumeCl ?? 50);
+                  if (view) refreshPrices(view.bbox);
+                }
+              }}
+              onSetMenu={async (m) => {
+                update((d) => {
+                  const menus = { ...d.menus };
+                  if (m) menus[selected.id] = m;
+                  else delete menus[selected.id];
+                  return { ...d, menus };
+                });
+                if (m && sync === "on") {
+                  await submitMenu(selected, m.lunch, m.dinner);
                   if (view) refreshPrices(view.bbox);
                 }
               }}
@@ -960,6 +991,7 @@ export default function App() {
                   const s = sun.get(v.id);
                   const st2 = s?.exposure ?? s?.state ?? "unknown";
                   const pr = priceOf(v.id);
+                  const menu = sort === "beer" ? null : menuOf(v); // trié par pinte : on montre la pinte
                   const r = ratingOf(v.id);
                   return (
                     <li key={v.id}>
@@ -982,7 +1014,11 @@ export default function App() {
                           <span className="sub">{s ? sunLabel(s) : KIND_LABEL[v.kind]}</span>
                         </span>
                         <span className="right">
-                          {pr ? (
+                          {menu ? (
+                            <span className="price" title={menu.n ? `Menu le moins cher, médiane de ${menu.n} saisie(s)` : "Ta saisie"}>
+                              <span className="kind">Menu</span> {fmtPrice(menu.value)}
+                            </span>
+                          ) : pr ? (
                             <span className="price" title={pr.n ? `Médiane de ${pr.n} prix, ramenée à 50 cl` : "Ton prix"}>
                               {fmtPrice(Math.round(pr.value * 100) / 100)}
                             </span>
@@ -995,7 +1031,7 @@ export default function App() {
                             </span>
                           ) : sort === "distance" && view ? (
                             <span className="dist">{Math.round(distanceM(view.center.lat, view.center.lng, v.lat, v.lng))} m</span>
-                          ) : pr?.n ? (
+                          ) : !menu && pr?.n ? (
                             <span className="dist">{pr.n} avis</span>
                           ) : null}
                         </span>

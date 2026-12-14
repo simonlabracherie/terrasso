@@ -1,4 +1,4 @@
-import type { BeerPrice, SavedList } from "./types";
+import type { BeerPrice, MenuPrice, SavedList } from "./types";
 import type { Observation } from "./validation";
 
 /**
@@ -9,6 +9,7 @@ export interface UserData {
   version: 1;
   favorites: string[];
   prices: Record<string, BeerPrice>;
+  menus: Record<string, MenuPrice>;
   myRatings: Record<string, number>;
   lists: SavedList[];
   observations: Observation[];
@@ -24,6 +25,7 @@ export const emptyUserData = (): UserData => ({
   version: 1,
   favorites: [],
   prices: {},
+  menus: {},
   myRatings: {},
   lists: [],
   observations: [],

@@ -74,6 +74,52 @@ export async function submitPrice(v: Venue, pint: number, happyHour: number | un
   if (error) throw new Error(error.message);
 }
 
+export interface CommunityMenu {
+  lunch: number | null;
+  dinner: number | null;
+  n: number;
+  last: string;
+}
+
+export async function fetchCommunityMenus(b: BBox): Promise<Map<string, CommunityMenu>> {
+  const sb = backend();
+  const out = new Map<string, CommunityMenu>();
+  if (!sb) return out;
+  const { data, error } = await sb
+    .from("venue_menus")
+    .select("venue_id,lunch,dinner,n_reports,last_report")
+    .gte("lat", b.south)
+    .lte("lat", b.north)
+    .gte("lng", b.west)
+    .lte("lng", b.east)
+    .limit(5000);
+  if (error) throw new Error(error.message);
+  for (const r of data ?? [])
+    out.set(r.venue_id, {
+      lunch: r.lunch == null ? null : Number(r.lunch),
+      dinner: r.dinner == null ? null : Number(r.dinner),
+      n: Number(r.n_reports),
+      last: r.last_report,
+    });
+  return out;
+}
+
+export async function submitMenu(v: Venue, lunch: number | undefined, dinner: number | undefined) {
+  const sb = backend();
+  if (!sb) return;
+  const { error } = await sb.from("menu_prices").insert({
+    venue_id: v.id,
+    venue_name: v.name,
+    lat: v.lat,
+    lng: v.lng,
+    lunch: lunch ?? null,
+    dinner: dinner ?? null,
+  });
+  // Table absente : la migration 002_menu_prices.sql n'a pas encore été lancée.
+  if (error?.code === "PGRST205" || error?.code === "42P01") throw new Error("le partage des menus n'est pas encore activé.");
+  if (error) throw new Error(error.message);
+}
+
 export async function pullFavorites(): Promise<string[]> {
   const sb = backend();
   if (!sb) return [];

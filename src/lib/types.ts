@@ -73,6 +73,13 @@ export interface BeerPrice {
   updatedAt: string;
 }
 
+/** Prix du menu d'un restaurant, midi et soir. */
+export interface MenuPrice {
+  lunch?: number;
+  dinner?: number;
+  updatedAt: string;
+}
+
 export interface SavedListItem {
   title: string;
   lat?: number;

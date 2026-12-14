@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { BeerPrice, GoogleRating, SavedList, SunInfo, Terrace, Venue } from "../lib/types";
+import type { BeerPrice, GoogleRating, MenuPrice, SavedList, SunInfo, Terrace, Venue } from "../lib/types";
 import { KIND_LABEL } from "../lib/overpass";
 import { googleMapsSearchUrl } from "../lib/google";
 import { fmtPrice, sunLabel } from "./format";
 import { BackIcon, ExposureIcon, HeartIcon, StarIcon } from "./Icons";
-import type { CommunityPrice } from "../lib/backend";
+import MenuPriceForm from "./MenuPriceForm";
+import type { CommunityMenu, CommunityPrice } from "../lib/backend";
 import type { Observation } from "../lib/validation";
 import { OBS_LABEL } from "../lib/validation";
 
@@ -17,6 +18,8 @@ interface Props {
   isFavorite: boolean;
   price?: BeerPrice;
   community?: CommunityPrice;
+  menu?: MenuPrice;
+  communityMenu?: CommunityMenu;
   syncOn: boolean;
   myRating?: number;
   google?: GoogleRating;
@@ -25,6 +28,7 @@ interface Props {
   onClose: () => void;
   onToggleFavorite: () => void;
   onSetPrice: (p: BeerPrice | null) => Promise<void>;
+  onSetMenu: (m: MenuPrice | null) => Promise<void>;
   onSetMyRating: (r: number | null) => void;
   onFetchGoogle: () => Promise<void>;
   canObserve: boolean;
@@ -135,6 +139,10 @@ export default function VenueDetail(p: Props) {
             ))}
           </ul>
         </section>
+      )}
+
+      {v.kind === "restaurant" && (
+        <MenuPriceForm menu={p.menu} community={p.communityMenu} syncOn={p.syncOn} onSave={p.onSetMenu} />
       )}
 
       <section>
