@@ -276,6 +276,8 @@ input:focus, select:focus { border-color: var(--ink-3); outline: none; }
 .map-tools { position: absolute; z-index: 4; top: 64px; right: 10px; display: flex; flex-direction: column; gap: 8px; }
 .fab { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 12px; display: grid; place-items: center; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); }
 .fab:hover { background: var(--surface); }
+.fab[hidden] { display: none; }
+.needle { display: grid; }
 .maplibregl-ctrl-group { border-radius: 12px !important; box-shadow: var(--shadow) !important; overflow: hidden; }
 .maplibregl-ctrl-group button { width: 44px !important; height: 44px !important; min-height: 0; border-radius: 0; background-color: var(--bg); }
 .maplibregl-ctrl-attrib { font-size: 11px; }

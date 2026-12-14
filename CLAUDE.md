@@ -7,7 +7,7 @@ Site publié : https://simonlabracherie.github.io/terrasso/ (dépôt public `sim
 ## Travailler avec moi
 
 - Réponds en français. Ton de collaborateur senior : direct, sans préambule ni remplissage.
-- Je suis doctorant en économie et économétrie, pas développeur. Explique les manipulations git, terminal ou GitHub pas à pas quand elles sortent de l'ordinaire.
+- Je suis data scientist, avec une formation en économie et économétrie, pas développeur web. Explique les manipulations git, terminal ou GitHub pas à pas quand elles sortent de l'ordinaire.
 - N'utilise jamais de tiret long. Évite la voix passive.
 - En R, utilise toujours `%>%`, jamais `|>`.
 - Si une demande est ambiguë, fais une supposition raisonnable, annonce-la en une ligne et continue.

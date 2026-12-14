@@ -4,7 +4,7 @@ import WeatherStrip from "./components/WeatherStrip";
 import VenueDetail from "./components/VenueDetail";
 import ListsPanel from "./components/ListsPanel";
 import { fmtPrice, sunLabel } from "./components/format";
-import { ExposureIcon, GearIcon, HeartIcon, LocateIcon, SearchIcon, StarIcon, SunIcon } from "./components/Icons";
+import { CompassIcon, ExposureIcon, GearIcon, HeartIcon, LocateIcon, SearchIcon, StarIcon, SunIcon } from "./components/Icons";
 import { BBox, KIND_LABEL, expandBBox } from "./lib/overpass";
 import { ShadowEngine, Timeline, computeTimeline, infoFromTimeline, sunTimes } from "./lib/sun";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
@@ -155,6 +155,14 @@ export default function App() {
   const [showShadows, setShowShadows] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [panel, setPanel] = useState(false);
+  // Rotation de la carte : l'aiguille suit via une ref, pour ne pas recalculer toute l'app à chaque image.
+  const needleRef = useRef<HTMLSpanElement>(null);
+  const [rotated, setRotated] = useState(false);
+  const [northNonce, setNorthNonce] = useState(0);
+  const onRotate = (bearing: number) => {
+    if (needleRef.current) needleRef.current.style.transform = `rotate(${-bearing}deg)`;
+    setRotated(Math.abs(bearing) > 0.1);
+  };
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; nonce: number } | null>(null);
   const [google, setGoogle] = useState<Record<string, GoogleRating>>({});
 
@@ -1039,6 +1047,9 @@ export default function App() {
         >
           <LocateIcon />
         </button>
+        <button className="fab" hidden={!rotated} onClick={() => setNorthNonce((n) => n + 1)} aria-label="Remettre le nord en haut" title="Remettre le nord en haut">
+          <span ref={needleRef} className="needle"><CompassIcon /></span>
+        </button>
       </div>
 
       <main className="mapwrap">
@@ -1057,6 +1068,8 @@ export default function App() {
           onBuildings={onBuildings}
           onVenues={onVenues}
           flyTo={flyTo}
+          northNonce={northNonce}
+          onRotate={onRotate}
           onSelect={(id) => {
             setSelectedId(id);
             setSheet((x) => (x === "peek" ? "half" : x));

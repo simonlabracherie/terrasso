@@ -23,7 +23,10 @@ interface Props {
   time: Date;
   defaultHeight: number;
   flyTo: { lat: number; lng: number; zoom?: number; nonce: number } | null;
+  /** Incrémenté pour remettre le nord en haut. */
+  northNonce: number;
   onSelect: (id: string) => void;
+  onRotate: (bearing: number) => void;
   onMove: (m: MapMove) => void;
   onBuildings: (b: Building[]) => void;
   onVenues: (v: Venue[]) => void;
@@ -92,7 +95,8 @@ export default function MapView(p: Props) {
       attributionControl: { compact: true },
     });
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    m.touchZoomRotate.disableRotation();
+    // Rotation à deux doigts (active par défaut) ; MapLibre recale sur le nord à moins de 7°.
+    m.on("rotate", () => cb.current.onRotate(m.getBearing()));
     map.current = m;
 
     const emit = () => {
@@ -300,6 +304,10 @@ export default function MapView(p: Props) {
   useEffect(() => {
     if (p.flyTo && map.current) map.current.flyTo({ center: [p.flyTo.lng, p.flyTo.lat], zoom: p.flyTo.zoom ?? Math.max(map.current.getZoom(), 16.5) });
   }, [p.flyTo]);
+
+  useEffect(() => {
+    if (p.northNonce) map.current?.easeTo({ bearing: 0 });
+  }, [p.northNonce]);
 
   useEffect(() => {
     if (!ready.current) return;

@@ -55,6 +55,13 @@ export const SearchIcon = ({ size, className }: P) => (
   </svg>
 );
 
+export const CompassIcon = ({ size = 22, className }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden>
+    <path d="M12 2l4 10H8z" fill="#f0465a" />
+    <path d="M12 22l4-10H8z" fill="#968d7e" />
+  </svg>
+);
+
 export const GearIcon = ({ size, className }: P) => (
   <svg {...base(size, className)}>
     <circle cx="12" cy="12" r="3" />
