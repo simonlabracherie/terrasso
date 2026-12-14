@@ -146,13 +146,13 @@ export default function App() {
 
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<SortKey>("sun");
-  const [kinds, setKinds] = useState<Set<Kind>>(new Set(ALL_KINDS));
+  const [kinds, setKinds] = useState<Set<Kind>>(new Set<Kind>(["bar"]));
   const [onlySun, setOnlySun] = useState(false);
   const [onlyFav, setOnlyFav] = useState(false);
   const onlyTerrace = false; // le tri par terrasse est désormais appliqué à la source (hasTerrace)
   const [maxPrice, setMaxPrice] = useState<string>("");
   const [activeListId, setActiveListId] = useState<string | null>(null);
-  const [showShadows, setShowShadows] = useState(true);
+  const [showShadows, setShowShadows] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [panel, setPanel] = useState(false);
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; nonce: number } | null>(null);
@@ -752,6 +752,7 @@ export default function App() {
 
   const sunPct = (d: Date) => Math.max(0, Math.min(100, ((d.getTime() - dayStart.getTime()) / 864e5) * 100));
   const track = `linear-gradient(90deg, var(--night-track) 0%, var(--night-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunset)}%, var(--night-track) ${sunPct(st.sunset)}%)`;
+  const isDay = time >= st.sunrise && time < st.sunset; // pictogramme du curseur : soleil ou lune
   const fmtHM = (d: Date) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
   return (
@@ -796,7 +797,7 @@ export default function App() {
               <button className={live ? "now on" : "now"} onClick={() => setLive(true)}>Maintenant</button>
             </div>
             <input
-              className="slider"
+              className={isDay ? "slider day" : "slider night"}
               type="range"
               min={0}
               max={1439}
