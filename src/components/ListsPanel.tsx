@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { installPrompt, isIOS, isStandalone, onInstallChange, promptInstall } from "../lib/install";
 import type { SavedList, Venue } from "../lib/types";
 import { VenueMatcher, parseTakeoutCSV, parseTakeoutJSON } from "../lib/takeout";
 import type { UserData } from "../lib/storage";
@@ -20,6 +21,35 @@ interface Props {
   onDeleteObservation: (id: string) => void;
   sync: "local" | "connecting" | "on" | "error";
   syncError: string | null;
+}
+
+/** « Installer l'app » : bouton quand le navigateur le permet, sinon la marche à suivre. */
+function InstallCard() {
+  const [, refresh] = useState(0);
+  useEffect(() => onInstallChange(() => refresh((x) => x + 1)), []);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (isStandalone()) return null;
+  return (
+    <>
+      <h2>Installer l'app</h2>
+      {installPrompt() ? (
+        <>
+          <p className="small">Ajoute Terrasso à ton écran d'accueil : elle s'ouvre en plein écran, comme une application.</p>
+          <button onClick={async () => setMsg((await promptInstall()) ? "Installée." : null)}>Installer Terrasso</button>
+        </>
+      ) : isIOS() ? (
+        <p className="small">
+          Dans Safari, touche le bouton <strong>Partager</strong> (carré avec une flèche), puis <strong>Sur l'écran d'accueil</strong>.
+        </p>
+      ) : (
+        <p className="small">
+          Sur Android ou dans Chrome : menu <strong>⋮</strong> puis <strong>Installer l'application</strong>. Sur Mac avec Safari :{" "}
+          <strong>Fichier</strong> puis <strong>Ajouter au Dock</strong>.
+        </p>
+      )}
+      {msg && <p className="small">{msg}</p>}
+    </>
+  );
 }
 
 export default function ListsPanel(p: Props) {
@@ -93,6 +123,8 @@ export default function ListsPanel(p: Props) {
         </ul>
 
         <ValidationPanel observations={p.data.observations} onDelete={p.onDeleteObservation} />
+
+        <InstallCard />
 
         <h2>Réglages</h2>
         <p className="small">

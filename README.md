@@ -1,8 +1,8 @@
 # Terrasso
 
 Carte de tous les bars, pubs, cafés et restaurants, avec ensoleillement des terrasses calculé en temps réel,
-favoris, import des listes Google Maps, prix de la pinte et notes. Prototype web (PWA à venir) conçu pour être
-emballé ensuite en app iOS/Android.
+favoris, import des listes Google Maps, prix de la pinte et notes. Application web installable (PWA) sur iPhone, Android et ordinateur,
+sans passer par les stores.
 
 ## Démarrer
 

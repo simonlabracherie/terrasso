@@ -52,6 +52,7 @@ Vite 5, React 18, TypeScript, vitest. Carte MapLibre GL 4.7 avec les tuiles vect
 - `src/lib/weather.ts` : Open-Meteo. `src/lib/google.ts` : notes Google Places. `src/lib/backend.ts` : Supabase. `src/lib/storage.ts` : localStorage. `src/lib/takeout.ts` : import des listes Google Maps.
 - `scripts/build-paris.ts` : précalcul serveur (lieux, terrasses, bancs, fontaines, parcs, hauteurs IGN, profils d'horizon) vers `venues.json`, `spots.json` et `parks.json`. `scripts/check-data.ts` vérifie la présence et la version des trois fichiers.
 - `supabase/migrations/001_init.sql` : tables `beer_prices` (limitée à une saisie par 6 h), vue `venue_prices` (médiane sur 120 jours, ramenée à 50 cl), `favorites`, `observations`, avec RLS.
+- `public/manifest.webmanifest`, `public/sw.js`, `public/icons/`, `src/lib/install.ts` : application installable (PWA). Le service worker n'est enregistré qu'en production ; il garde une copie locale des pages, des `assets/` et des `data/` pour fonctionner hors ligne. Changer le nom du cache (`terrasso-v1`) dans `sw.js` efface les anciennes copies chez tous les utilisateurs.
 - `docs/` : `ARCHITECTURE.md`, `DONNEES.md`, `BACKEND.md`, `validation.R` (matrice de confusion des relevés terrain).
 
 Le soleil se calcule dans le navigateur pour n'importe quelle date. Seule la géométrie est précalculée.
