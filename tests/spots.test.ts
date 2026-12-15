@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fountainLabel, parseFountains, parseOsmBenches, spotsFromFile, SPOTS_VERSION, type SpotsFile } from "../src/lib/spots";
+import { FOUNTAIN_LABEL, fountainGroup, fountainLabel, parseFountains, parseOsmBenches, spotsFromFile, SPOTS_VERSION, type SpotsFile } from "../src/lib/spots";
 import { HORIZON } from "../src/lib/horizon";
 import { parkColor } from "../src/lib/outdoor";
 
@@ -41,6 +41,18 @@ describe("bancs et fontaines", () => {
     const s = spotsFromFile(file);
     expect(s.map((x) => [x.kind, x.hzIndex])).toEqual([["bench", 0], ["bench", 1], ["fountain", 2]]);
     expect(s[2].fountain?.type).toBe("FONTNE_WALLACE");
+  });
+});
+
+describe("groupes de fontaines", () => {
+  it("range chaque type connu dans un groupe, les rares dans « Autres »", () => {
+    expect(fountainGroup("FONTNE_WALLACE")).toBe("wallace");
+    expect(fountainGroup("FTNE_PETILLANTE")).toBe("sparkling");
+    expect(fountainGroup("FONTAINE_BOIS")).toBe("park");
+    expect(fountainGroup("FONTAINE_ALBIEN")).toBe("other");
+    expect(fountainGroup("TYPE_INCONNU")).toBe("other");
+    const groups = new Set(Object.keys(FOUNTAIN_LABEL).map(fountainGroup));
+    expect(groups.size).toBe(4);
   });
 });
 

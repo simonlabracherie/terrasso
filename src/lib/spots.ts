@@ -72,6 +72,22 @@ export const FOUNTAIN_LABEL: Record<string, string> = {
 
 export const fountainLabel = (t: string) => FOUNTAIN_LABEL[t] ?? "Fontaine à boire";
 
+/** Regroupement des types pour le filtre : les petites catégories vont dans « Autres ». */
+export type FountainGroup = "wallace" | "sparkling" | "park" | "other";
+export const FOUNTAIN_GROUPS: FountainGroup[] = ["wallace", "sparkling", "park", "other"];
+export const FOUNTAIN_GROUP_LABEL: Record<FountainGroup, string> = {
+  wallace: "Wallace",
+  sparkling: "Pétillante",
+  park: "De parc",
+  other: "Autres",
+};
+export function fountainGroup(t: string): FountainGroup {
+  if (t === "FONTNE_WALLACE") return "wallace";
+  if (t === "FTNE_PETILLANTE") return "sparkling";
+  if (t === "FONTAINE_BOIS") return "park";
+  return "other";
+}
+
 /* ---------- lecture des sources (script serveur) ---------- */
 
 /** geo_point_2d : {lon, lat} (API v2.1) ou [lat, lon]. */

@@ -47,6 +47,7 @@ import {
 } from "./lib/outdoor";
 import OutdoorList from "./components/OutdoorList";
 import { ParkDetail, SpotDetail } from "./components/OutdoorDetail";
+import { FOUNTAIN_GROUP_LABEL, FOUNTAIN_GROUPS, fountainGroup, type FountainGroup } from "./lib/spots";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Terrace, TerraceShape, Venue } from "./lib/types";
 
@@ -168,6 +169,7 @@ export default function App() {
   const [sort, setSort] = useState<SortKey>("sun");
   const [kinds, setKinds] = useState<Set<Kind>>(new Set<Kind>(["bar"]));
   const [onlySun, setOnlySun] = useState(false);
+  const [fountainGroups, setFountainGroups] = useState<Set<FountainGroup>>(new Set(FOUNTAIN_GROUPS));
   const [onlyFav, setOnlyFav] = useState(false);
   const onlyTerrace = false; // le tri par terrasse est désormais appliqué à la source (hasTerrace)
   const [maxPrice, setMaxPrice] = useState<string>("");
@@ -688,6 +690,7 @@ export default function App() {
     const needle = q.trim().toLowerCase();
     const spots = viewSpots
       .filter((x) => !onlySun || (isSunny(outdoorSun.get(x.id)) && x.fountain?.available !== false))
+      .filter((x) => !x.fountain || fountainGroups.has(fountainGroup(x.fountain.type)))
       .filter((x) => !needle || (x.fountain?.place ?? "").toLowerCase().includes(needle))
       .sort(
         (a, b) =>
@@ -706,7 +709,7 @@ export default function App() {
         return rankOf(sa) - rankOf(sb) || (sb?.sunShare ?? 0) - (sa?.sunShare ?? 0) || dist(a) - dist(b);
       });
     return { spots, parks };
-  }, [viewSpots, viewParks, parksData, mode, outdoorSun, onlySun, q, view]);
+  }, [viewSpots, viewParks, parksData, mode, outdoorSun, onlySun, fountainGroups, q, view]);
 
   // Données de la carte, mémorisées : la carte ne se redessine que si elles changent.
   const mapSpots = useMemo(
@@ -951,6 +954,26 @@ export default function App() {
             Ombres
           </button>
         </div>
+        {mode === "fountains" && (
+          <div className="filters kinds" role="toolbar" aria-label="Types de fontaine">
+            {FOUNTAIN_GROUPS.map((g) => (
+              <button
+                key={g}
+                className={fountainGroups.has(g) ? "chip soft on" : "chip soft"}
+                aria-pressed={fountainGroups.has(g)}
+                onClick={() =>
+                  setFountainGroups((s) => {
+                    const n = new Set(s);
+                    n.has(g) ? n.delete(g) : n.add(g);
+                    return n;
+                  })
+                }
+              >
+                {FOUNTAIN_GROUP_LABEL[g]}
+              </button>
+            ))}
+          </div>
+        )}
         {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les ombres des immeubles.</p>}
         {outdoorReady && (
           <div className="count">
