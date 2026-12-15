@@ -62,6 +62,24 @@ export const CompassIcon = ({ size = 22, className }: P) => (
   </svg>
 );
 
+export const BenchIcon = ({ size, className }: P) => (
+  <svg {...base(size, className)}>
+    <path d="M4 10h16M4 14h16M6 14v5M18 14v5M6 10V6M18 10V6M5 6h14" />
+  </svg>
+);
+
+export const DropIcon = ({ size, className }: P) => (
+  <svg {...base(size, className)}>
+    <path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z" />
+  </svg>
+);
+
+export const TreeIcon = ({ size, className }: P) => (
+  <svg {...base(size, className)}>
+    <path d="M12 22v-6M8 16h8a4 4 0 0 0 1.2-7.8A5 5 0 0 0 7 7.5 4.3 4.3 0 0 0 8 16Z" />
+  </svg>
+);
+
 export const GearIcon = ({ size, className }: P) => (
   <svg {...base(size, className)}>
     <circle cx="12" cy="12" r="3" />

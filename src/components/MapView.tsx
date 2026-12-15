@@ -3,6 +3,8 @@ import maplibregl, { GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Building, Kind, SavedListItem, SunInfo, Venue } from "../lib/types";
 import type { BBox } from "../lib/overpass";
+import type { Polygon } from "../lib/parks";
+import type { SpotKind } from "../lib/spots";
 
 export interface MapMove {
   bbox: BBox;
@@ -27,6 +29,12 @@ interface Props {
   northNonce: number;
   onSelect: (id: string) => void;
   onRotate: (bearing: number) => void;
+  /** Bancs ou fontaines du mode courant (vide en mode Terrasses). */
+  outdoorSpots: { id: string; kind: SpotKind; lat: number; lng: number; state: string; off: boolean }[];
+  /** Emprises des parcs du mode Parcs, couleur selon la part au soleil. */
+  outdoorParks: { id: string; polygons: Polygon[]; color: string }[];
+  outdoorSelected: string | null;
+  onSelectOutdoor: (id: string) => void;
   onMove: (m: MapMove) => void;
   onBuildings: (b: Building[]) => void;
   onVenues: (v: Venue[]) => void;
@@ -56,6 +64,52 @@ export function poiId(name: string, lat: number, lng: number) {
 }
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+
+/** Couleurs d'état, identiques à l'interface ; « off » = fontaine indisponible. */
+const STATE_FILL: Record<string, [string, string]> = {
+  sun: ["#ffa600", "#ffffff"],
+  partial: ["#ffd23f", "#6b4a00"],
+  overcast: ["#a9b8cc", "#ffffff"],
+  shade: ["#4b5bb0", "#ffffff"],
+  night: ["#1f2547", "#cfd5e2"],
+  unknown: ["#a9b8cc", "#ffffff"],
+  off: ["#c9c4bb", "#ffffff"],
+};
+const GLYPH: Record<SpotKind, string> = {
+  bench: "M4 10h16M4 14h16M6 14v5M18 14v5M6 10V6M18 10V6M5 6h14",
+  fountain: "M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z",
+};
+
+/** Pictogrammes des bancs et fontaines : pastille de la couleur d'état, glyphe au trait, bord blanc. */
+function addSpotImages(m: maplibregl.Map) {
+  const px = 2; // haute densité
+  const size = 30 * px;
+  for (const kind of Object.keys(GLYPH) as SpotKind[])
+    for (const [state, [fill, ink]] of Object.entries(STATE_FILL)) {
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.beginPath();
+      g.arc(size / 2, size / 2, size / 2 - 2.5 * px, 0, Math.PI * 2);
+      g.fillStyle = fill;
+      g.shadowColor = "rgba(60, 40, 10, 0.35)";
+      g.shadowBlur = 2 * px;
+      g.fill();
+      g.shadowColor = "transparent";
+      g.lineWidth = 2 * px;
+      g.strokeStyle = "#ffffff";
+      g.stroke();
+      const k = (size * 0.56) / 24;
+      g.translate(size / 2 - 12 * k, size / 2 - 12 * k);
+      g.scale(k, k);
+      g.lineWidth = 2.2;
+      g.lineCap = g.lineJoin = "round";
+      g.strokeStyle = ink;
+      g.stroke(new Path2D(GLYPH[kind]));
+      m.addImage(`${kind}-${state}`, g.getImageData(0, 0, size, size), { pixelRatio: px });
+    }
+}
 
 /** Bbox de chargement, bornée autour du centre. */
 function loadBBox(m: maplibregl.Map): BBox {
@@ -208,6 +262,17 @@ export default function MapView(p: Props) {
         { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#3a3f8f", "fill-opacity": 0.22 } },
         m.getLayer("buildings-flat") ? "buildings-flat" : undefined,
       );
+      m.addSource("parks", { type: "geojson", data: EMPTY });
+      m.addLayer({ id: "parks-fill", type: "fill", source: "parks", paint: { "fill-color": ["get", "color"], "fill-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.6, 17, 0.4, 19, 0.25] } }, "shadows");
+      m.addLayer(
+        {
+          id: "parks-line",
+          type: "line",
+          source: "parks",
+          paint: { "line-color": ["case", ["get", "sel"], "#1d1a16", "#ffffff"], "line-width": ["case", ["get", "sel"], 2.5, 1.2] },
+        },
+        "shadows",
+      );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
       m.addLayer({
         id: "terraces",
@@ -263,6 +328,31 @@ export default function MapView(p: Props) {
         },
         paint: { "text-color": "#3a2a14", "text-halo-color": "#ffffff", "text-halo-width": 1.6 },
       });
+      addSpotImages(m);
+      m.addSource("spots", { type: "geojson", data: EMPTY });
+      m.addLayer({
+        id: "spots",
+        type: "symbol",
+        source: "spots",
+        layout: {
+          "icon-image": ["concat", ["get", "kind"], "-", ["get", "state"]],
+          "icon-size": ["interpolate", ["linear"], ["zoom"], 14, ["case", ["get", "sel"], 0.95, 0.6], 17, ["case", ["get", "sel"], 1.35, 1]],
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+          "symbol-sort-key": ["case", ["get", "sel"], 2, 1],
+        },
+      });
+      // Un banc dans un parc : le pictogramme passe avant l'emprise.
+      m.on("click", (e) => {
+        const layers = ["spots", "parks-fill"].filter((l) => m.getLayer(l));
+        const f = m.queryRenderedFeatures(e.point, { layers }).sort((a, b) => layers.indexOf(a.layer.id) - layers.indexOf(b.layer.id))[0];
+        const id = f?.properties?.id;
+        if (id) cb.current.onSelectOutdoor(String(id));
+      });
+      for (const l of ["spots", "parks-fill"]) {
+        m.on("mouseenter", l, () => (m.getCanvas().style.cursor = "pointer"));
+        m.on("mouseleave", l, () => (m.getCanvas().style.cursor = ""));
+      }
       m.on("click", "venues", (e) => {
         const id = e.features?.[0]?.properties?.id;
         if (id) cb.current.onSelect(String(id));
@@ -366,6 +456,35 @@ export default function MapView(p: Props) {
       })),
     });
   }, [p.venues, p.sun, p.favorites, p.inList, p.selectedId, p.cloudy, isReady]);
+
+  useEffect(() => {
+    if (!ready.current) return;
+    const src = map.current?.getSource("spots") as GeoJSONSource | undefined;
+    src?.setData({
+      type: "FeatureCollection",
+      features: p.outdoorSpots.map((x) => ({
+        type: "Feature",
+        properties: { id: x.id, kind: x.kind, state: x.off ? "off" : x.state in STATE_FILL ? x.state : "unknown", sel: x.id === p.outdoorSelected },
+        geometry: { type: "Point", coordinates: [x.lng, x.lat] },
+      })),
+    });
+  }, [p.outdoorSpots, p.outdoorSelected, isReady]);
+
+  useEffect(() => {
+    if (!ready.current) return;
+    const src = map.current?.getSource("parks") as GeoJSONSource | undefined;
+    src?.setData({
+      type: "FeatureCollection",
+      features: p.outdoorParks.map((x) => ({
+        type: "Feature",
+        properties: { id: x.id, color: x.color, sel: x.id === p.outdoorSelected },
+        geometry: {
+          type: "MultiPolygon",
+          coordinates: x.polygons.map((poly) => poly.map((r) => r.map(([la, ln]) => [ln, la]))),
+        },
+      })),
+    });
+  }, [p.outdoorParks, p.outdoorSelected, isReady]);
 
   return <div ref={el} className="map" />;
 }

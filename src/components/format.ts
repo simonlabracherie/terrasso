@@ -49,3 +49,20 @@ function geomLabel(s: SunInfo): string {
 export function fmtPrice(n: number) {
   return n.toLocaleString("fr-FR", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }) + " €";
 }
+
+/** Libellé d'un parc : part au soleil, avec la météo comme pour les terrasses. */
+export function parkLabel(s: SunInfo | undefined): string {
+  if (!s) return "Calcul du soleil…";
+  if (s.state === "night") return "Soleil couché";
+  const pct = Math.round((s.sunShare ?? 0) * 100);
+  switch (s.exposure) {
+    case "overcast":
+      return `${pct} % exposé, ciel couvert`;
+    case "partial":
+      return `${pct} % au soleil, éclaircies`;
+    default:
+      return pct === 0 ? "À l'ombre des immeubles" : `${pct} % au soleil`;
+  }
+}
+
+export const fmtDistance = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`);

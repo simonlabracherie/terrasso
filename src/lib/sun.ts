@@ -105,20 +105,35 @@ export class ShadowEngine {
     const o = project(lat, lng, this.lat0, this.lng0);
     const R = this.opts.maxDistance;
     const near = this.grid.query(o.y - R, o.x - R, o.y + R, o.x + R);
-    const local: { pts: XY[]; h: number }[] = [];
+    // Pour chaque bâtiment, l'éventail de directions qu'il couvre : on ne lance le rayon que dans celles-là
+    // (un bâtiment lointain couvre 1 à 3 directions sur 97). Résultat identique au test exhaustif.
+    const local: { pts: XY[]; h: number; a0: number; lo: number; hi: number }[] = [];
     for (const pb of near) {
       const h = pb.b.height - this.opts.eyeHeight;
       if (h <= 0) continue;
       const pts = pb.pts.map((p) => ({ x: p.x - o.x, y: p.y - o.y }));
       if (pointInPolygon({ x: 0, y: 0 }, pts)) continue; // son propre bâtiment
-      local.push({ pts, h });
+      // Angle cumulé le long du contour : couvre aussi un bâtiment en U qui entoure le point (> 180°).
+      const ang = pts.map((p) => (Math.atan2(p.x, p.y) * 180) / Math.PI);
+      const a0 = ang[0];
+      let cum = 0, lo = 0, hi = 0;
+      for (let i = 1; i <= ang.length; i++) {
+        cum += wrap180(ang[i % ang.length] - ang[i - 1]);
+        if (cum < lo) lo = cum;
+        if (cum > hi) hi = cum;
+      }
+      local.push({ pts, h, a0, lo: lo - 1e-6, hi: hi + 1e-6 });
     }
     const out = new Float32Array(azimuthsDeg.length);
     azimuthsDeg.forEach((az, k) => {
       const r = (az * Math.PI) / 180;
       const d: XY = { x: Math.sin(r), y: Math.cos(r) };
       let best = 0;
-      for (const { pts, h } of local) {
+      for (const { pts, h, a0, lo, hi } of local) {
+        if (hi - lo < 360) {
+          const da = wrap180(az - a0);
+          if (!((da >= lo && da <= hi) || (da + 360 >= lo && da + 360 <= hi) || (da - 360 >= lo && da - 360 <= hi))) continue;
+        }
         let tmin = Infinity;
         for (let i = 0; i < pts.length; i++) {
           const t = raySegment(d, pts[i], pts[(i + 1) % pts.length]);
@@ -233,6 +248,9 @@ export class ShadowEngine {
     return out;
   }
 }
+
+/** Angle ramené dans [-180, 180). */
+const wrap180 = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
 
 export function sunTimes(date: Date, lat: number, lng: number) {
   const t = SunCalc.getTimes(date, lat, lng);

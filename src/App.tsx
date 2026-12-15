@@ -31,6 +31,22 @@ import {
   submitPrice,
 } from "./lib/backend";
 import { distanceM } from "./lib/geo";
+import {
+  MODE_LABEL,
+  boxesIntersect,
+  isSunny,
+  loadParks,
+  loadSpots,
+  parkColor,
+  parkDayTimeline,
+  rankOf,
+  spotTimeline,
+  type Mode,
+  type ParksData,
+  type SpotsData,
+} from "./lib/outdoor";
+import OutdoorList from "./components/OutdoorList";
+import { ParkDetail, SpotDetail } from "./components/OutdoorDetail";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Terrace, TerraceShape, Venue } from "./lib/types";
 
@@ -158,6 +174,9 @@ export default function App() {
   const [activeListId, setActiveListId] = useState<string | null>(null);
   const [showShadows, setShowShadows] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Mode affiché : terrasses (par défaut), bancs, parcs ou fontaines. Un seul à la fois.
+  const [mode, setMode] = useState<Mode>("terraces");
+  const [outdoorSel, setOutdoorSel] = useState<string | null>(null);
   const [panel, setPanel] = useState(false);
   // Rotation de la carte : l'aiguille suit via une ref, pour ne pas recalculer toute l'app à chaque image.
   const needleRef = useRef<HTMLSpanElement>(null);
@@ -589,6 +608,127 @@ export default function App() {
   const cloud = wx ? wx.cloud : null;
   const cloudy = cloud != null && cloud >= 70;
 
+  /* ---------- Bancs, fontaines, parcs : chargés seulement à l'ouverture du mode ---------- */
+  const [spotsData, setSpotsData] = useState<SpotsData | null>(null);
+  const [parksData, setParksData] = useState<ParksData | null>(null);
+  const [outdoorStatus, setOutdoorStatus] = useState("");
+  const outdoorLoading = useRef(new Set<string>());
+  useEffect(() => {
+    const want = mode === "parks" ? "parks" : mode === "benches" || mode === "fountains" ? "spots" : null;
+    if (!want || (want === "parks" ? parksData : spotsData) || outdoorLoading.current.has(want)) return;
+    outdoorLoading.current.add(want);
+    setOutdoorStatus(want === "parks" ? "Chargement des parcs…" : "Chargement des bancs et fontaines…");
+    const done = () => {
+      outdoorLoading.current.delete(want);
+      setOutdoorStatus("");
+    };
+    if (want === "parks")
+      loadParks(DATA_BASE)
+        .then((d) => (setParksData(d), done()))
+        .catch(() => (done(), setOutdoorStatus("Parcs indisponibles pour l'instant.")));
+    else
+      loadSpots(DATA_BASE)
+        .then((d) => (setSpotsData(d), done()))
+        .catch(() => (done(), setOutdoorStatus("Bancs et fontaines indisponibles pour l'instant.")));
+  }, [mode, parksData, spotsData]);
+
+  const pickMode = (m: Mode) => {
+    setMode(m);
+    setQ("");
+    setSelectedId(null);
+    setOutdoorSel(null);
+  };
+
+  // Course du soleil du jour, une fois pour tout Paris.
+  const outSteps = useMemo(() => sunSteps(time, 48.8566, 2.3522), [dayKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const outCache = useMemo(() => new Map<string, Timeline>(), [outSteps, spotsData, parksData]);
+  const spotTl = (sp: SpotsData["spots"][number]) => {
+    let tl = outCache.get(sp.id);
+    if (!tl) outCache.set(sp.id, (tl = spotTimeline(spotsData!, sp, outSteps)));
+    return tl;
+  };
+  const parkTl = (pk: ParksData["parks"][number]) => {
+    let tl = outCache.get(pk.id);
+    if (!tl) outCache.set(pk.id, (tl = parkDayTimeline(parksData!, pk, outSteps)));
+    return tl;
+  };
+
+  const viewSpots = useMemo(() => {
+    if (!spotsData || !view || (mode !== "benches" && mode !== "fountains")) return [];
+    const kind = mode === "benches" ? "bench" : "fountain";
+    const b = expandBBox(view.bbox, 50);
+    return spotsData.spots.filter((x) => x.kind === kind && inBBox(x, b));
+  }, [spotsData, view, mode]);
+  const viewParks = useMemo(() => {
+    if (!parksData || !view || mode !== "parks") return [];
+    const b = expandBBox(view.bbox, 50);
+    return parksData.parks.filter((k) => boxesIntersect(k.box, b));
+  }, [parksData, view, mode]);
+
+  const outdoorSun = useMemo(() => {
+    const out = new Map<string, SunInfo>();
+    for (const x of viewSpots) {
+      const tl = spotTl(x);
+      out.set(x.id, exposureInfo(tl, time, prob, infoFromTimeline(tl, time)));
+    }
+    const needle = q.trim().toLowerCase();
+    const extra = needle && parksData && mode === "parks" ? parksData.parks.filter((k) => k.name.toLowerCase().includes(needle)) : [];
+    for (const k of new Set([...viewParks, ...extra])) {
+      const tl = parkTl(k);
+      out.set(k.id, exposureInfo(tl, time, prob, infoFromTimeline(tl, time)));
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewSpots, viewParks, parksData, mode, q, time, prob, outCache]);
+
+  /** Triés par soleil (soleil, éclaircies, couvert, ombre, nuit) puis distance ; fontaines indisponibles en dernier. */
+  const outdoorSorted = useMemo(() => {
+    const c = view?.center ?? { lat: 48.8566, lng: 2.3522 };
+    const dist = (x: { lat: number; lng: number }) => distanceM(c.lat, c.lng, x.lat, x.lng);
+    const needle = q.trim().toLowerCase();
+    const spots = viewSpots
+      .filter((x) => !onlySun || (isSunny(outdoorSun.get(x.id)) && x.fountain?.available !== false))
+      .filter((x) => !needle || (x.fountain?.place ?? "").toLowerCase().includes(needle))
+      .sort(
+        (a, b) =>
+          Number(a.fountain?.available === false) - Number(b.fountain?.available === false) ||
+          rankOf(outdoorSun.get(a.id)) - rankOf(outdoorSun.get(b.id)) ||
+          dist(a) - dist(b),
+      );
+    // Recherche d'un parc par son nom : dans tout Paris, pas seulement la zone affichée.
+    const parkBase = needle && parksData && mode === "parks" ? parksData.parks : viewParks;
+    const parks = parkBase
+      .filter((k) => !onlySun || isSunny(outdoorSun.get(k.id), true))
+      .filter((k) => !needle || k.name.toLowerCase().includes(needle))
+      .sort((a, b) => {
+        const sa = outdoorSun.get(a.id), sb = outdoorSun.get(b.id);
+        // Parcs : au moins la moitié au soleil d'abord, puis la plus grande part, puis le plus proche.
+        return rankOf(sa) - rankOf(sb) || (sb?.sunShare ?? 0) - (sa?.sunShare ?? 0) || dist(a) - dist(b);
+      });
+    return { spots, parks };
+  }, [viewSpots, viewParks, parksData, mode, outdoorSun, onlySun, q, view]);
+
+  // Données de la carte, mémorisées : la carte ne se redessine que si elles changent.
+  const mapSpots = useMemo(
+    () =>
+      outdoorSorted.spots.map((x) => ({
+        id: x.id,
+        kind: x.kind,
+        lat: x.lat,
+        lng: x.lng,
+        state: outdoorSun.get(x.id)?.exposure ?? outdoorSun.get(x.id)?.state ?? "unknown",
+        off: x.fountain?.available === false,
+      })),
+    [outdoorSorted, outdoorSun],
+  );
+  const mapParks = useMemo(
+    () => outdoorSorted.parks.map((k) => ({ id: k.id, polygons: k.polygons, color: parkColor(outdoorSun.get(k.id)) })),
+    [outdoorSorted, outdoorSun],
+  );
+
+  const selectedSpot = outdoorSel && spotsData ? spotsData.spots.find((x) => x.id === outdoorSel) ?? null : null;
+  const selectedPark = outdoorSel && parksData ? parksData.parks.find((k) => k.id === outdoorSel) ?? null : null;
+
   /* ---------- Filtres et tri ---------- */
   const favorites = useMemo(() => new Set(data.favorites), [data.favorites]);
   const ratingOf = (id: string) => google[id]?.rating ?? data.myRatings[id];
@@ -738,7 +878,7 @@ export default function App() {
   const bodyRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; h: number; moved: boolean } | null>(null);
   const mobile = () => window.matchMedia("(max-width: 760px)").matches;
-  const snaps = () => ({ peek: 184, half: Math.round(window.innerHeight * 0.5), full: window.innerHeight - 56 });
+  const snaps = () => ({ peek: 228, half: Math.round(window.innerHeight * 0.5), full: window.innerHeight - 56 });
   const onGrabDown = (e: React.PointerEvent) => {
     const el = sheetRef.current;
     if (!el || !mobile()) return;
@@ -772,8 +912,85 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (selectedId) bodyRef.current?.querySelector(".detail")?.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [selectedId]);
+    if (selectedId || outdoorSel) bodyRef.current?.querySelector(".detail")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [selectedId, outdoorSel]);
+
+  const pickOutdoor = (id: string, lat?: number, lng?: number) => {
+    setOutdoorSel(id);
+    if (lat != null && lng != null) setFlyTo({ lat, lng, nonce: Date.now() });
+    setSheet((x) => (x === "peek" ? "half" : x));
+  };
+  const outdoorCount = mode === "parks" ? outdoorSorted.parks.length : outdoorSorted.spots.length;
+  const outdoorNoun =
+    mode === "parks" ? (outdoorCount > 1 ? "parcs et jardins" : "parc ou jardin") : mode === "benches" ? (outdoorCount > 1 ? "bancs" : "banc") : outdoorCount > 1 ? "fontaines" : "fontaine";
+  const outdoorReady = mode === "parks" ? !!parksData : !!spotsData;
+  const outdoorPanel =
+    mode === "terraces" ? null : selectedPark ? (
+      <ParkDetail
+        key={selectedPark.id}
+        park={selectedPark}
+        sun={outdoorSun.get(selectedPark.id) ?? (() => { const tl = parkTl(selectedPark); return exposureInfo(tl, time, prob, infoFromTimeline(tl, time)); })()}
+        timeline={parkTl(selectedPark)}
+        time={time}
+        onClose={() => setOutdoorSel(null)}
+      />
+    ) : selectedSpot ? (
+      <SpotDetail
+        key={selectedSpot.id}
+        spot={selectedSpot}
+        sun={outdoorSun.get(selectedSpot.id) ?? (() => { const tl = spotTl(selectedSpot); return exposureInfo(tl, time, prob, infoFromTimeline(tl, time)); })()}
+        onClose={() => setOutdoorSel(null)}
+      />
+    ) : (
+      <>
+        <div className="filters" role="toolbar" aria-label="Filtres">
+          <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
+            <SunIcon size={15} /> {mode === "parks" ? "Au soleil (≥ 50 %)" : "Au soleil"}
+          </button>
+          <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)} aria-pressed={showShadows}>
+            Ombres
+          </button>
+        </div>
+        {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les ombres des immeubles.</p>}
+        {outdoorReady && (
+          <div className="count">
+            <strong>{outdoorCount}</strong> {outdoorNoun}
+          </div>
+        )}
+        <ul className="results">
+          {outdoorReady && (
+            <OutdoorList
+              mode={mode}
+              spots={outdoorSorted.spots}
+              parks={outdoorSorted.parks}
+              sun={outdoorSun}
+              center={view?.center ?? null}
+              time={time}
+              onPick={pickOutdoor}
+            />
+          )}
+          {outdoorReady && outdoorCount === 0 && (
+            <li className="empty">
+              {view && view.zoom < MIN_ZOOM_LOAD
+                ? "Zoome sur un quartier."
+                : onlySun
+                  ? `Aucun ${mode === "parks" ? "parc" : mode === "benches" ? "banc" : "point d'eau"} au soleil dans cette zone.`
+                  : mode === "parks"
+                    ? "Aucun parc ni jardin public dans cette zone."
+                    : mode === "benches"
+                      ? "Aucun banc recensé dans cette zone."
+                      : "Aucune fontaine dans cette zone."}
+            </li>
+          )}
+        </ul>
+        <p className="credits">
+          {mode === "parks"
+            ? "Part au soleil calculée sur une grille de 15 m, ombres des bâtiments seulement (pas des arbres). Horaires et végétation : Ville de Paris. "
+            : "Ombres des bâtiments seulement (pas des arbres). "}
+          Données © {mode === "benches" ? "OpenStreetMap" : mode === "fountains" ? "Eau de Paris" : "Ville de Paris"} (ODbL), IGN (Licence Ouverte), Open-Meteo.
+        </p>
+      </>
+    );
 
   const sunPct = (d: Date) => Math.max(0, Math.min(100, ((d.getTime() - dayStart.getTime()) / 864e5) * 100));
   const track = `linear-gradient(90deg, var(--night-track) 0%, var(--night-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunset)}%, var(--night-track) ${sunPct(st.sunset)}%)`;
@@ -805,12 +1022,22 @@ export default function App() {
             <SearchIcon size={18} />
             <input
               type="search"
-              placeholder="Rechercher un bar, une cuisine…"
-              value={q}
+              placeholder={
+                mode === "parks" ? "Rechercher un parc, un square…" : mode === "fountains" ? "Rechercher une rue, un lieu…" : mode === "benches" ? "Bancs de la zone affichée" : "Rechercher un bar, une cuisine…"
+              }
+              disabled={mode === "benches"}
+              value={mode === "benches" ? "" : q}
               onChange={(e) => setQ(e.target.value)}
               onFocus={() => setSheet("full")}
               aria-label="Rechercher"
             />
+          </div>
+          <div className="seg" role="radiogroup" aria-label="Que chercher au soleil ?">
+            {(Object.keys(MODE_LABEL) as Mode[]).map((m) => (
+              <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? "on" : undefined} onClick={() => pickMode(m)}>
+                {MODE_LABEL[m]}
+              </button>
+            ))}
           </div>
         </header>
 
@@ -850,14 +1077,22 @@ export default function App() {
             }}
           />
 
-          {(loading || status) && (
+          {mode === "terraces" && (loading || status) && (
             <p className="status">
               {loading && <span className="spinner" aria-hidden />}
               {status}
             </p>
           )}
+          {mode !== "terraces" && outdoorStatus && (
+            <p className="status">
+              {outdoorLoading.current.size > 0 && <span className="spinner" aria-hidden />}
+              {outdoorStatus}
+            </p>
+          )}
 
-          {selected ? (
+          {mode !== "terraces" ? (
+            outdoorPanel
+          ) : selected ? (
             <VenueDetail
               key={selected.id}
               venue={selected}
@@ -1077,7 +1312,10 @@ export default function App() {
           onClick={() =>
             navigator.geolocation?.getCurrentPosition(
               (pos) => setFlyTo({ lat: pos.coords.latitude, lng: pos.coords.longitude, zoom: 17, nonce: Date.now() }),
-              () => setStatus("Géolocalisation refusée ou indisponible."),
+              () => {
+                setStatus("Géolocalisation refusée ou indisponible.");
+                setOutdoorStatus("Géolocalisation refusée ou indisponible.");
+              },
             )
           }
         >
@@ -1090,14 +1328,18 @@ export default function App() {
 
       <main className="mapwrap">
         <MapView
-          venues={sorted}
+          venues={mode === "terraces" ? sorted : []}
           sun={sun}
           favorites={favorites}
           inList={listMatches.anyList}
           selectedId={selectedId}
           shadows={shadows}
-          terraces={terraceShapes}
-          externalPins={externalPins}
+          terraces={mode === "terraces" ? terraceShapes : []}
+          externalPins={mode === "terraces" ? externalPins : []}
+          outdoorSpots={mapSpots}
+          outdoorParks={mapParks}
+          outdoorSelected={outdoorSel}
+          onSelectOutdoor={(id) => pickOutdoor(id)}
           cloudy={cloudy}
           time={time}
           defaultHeight={data.settings.defaultBuildingHeight}

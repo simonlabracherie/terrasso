@@ -1,6 +1,6 @@
-# Précalcul hebdomadaire de Paris (lieux, terrasses, hauteurs IGN, profils d'horizon), valable pour
-# n'importe quel jour : le soleil est calculé dans le navigateur. Construit l'app et publie le tout
-# sur GitHub Pages. Gratuit pour un dépôt public. Un push de code réutilise les données en ligne.
+# Précalcul hebdomadaire de Paris (lieux, terrasses, bancs, fontaines, parcs, hauteurs IGN, profils
+# d'horizon), valable pour n'importe quel jour : le soleil est calculé dans le navigateur. Construit
+# l'app et publie le tout sur GitHub Pages. Gratuit pour un dépôt public. Un push de code réutilise les données en ligne.
 name: Données de la semaine et publication
 
 on:
@@ -46,16 +46,20 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
       # Sur un simple push de code, on réutilise les données déjà publiées (environ 2 min au lieu de 20).
-      # Le recalcul complet n'a lieu que le lundi ou via « Run workflow ».
+      # Le recalcul complet n'a lieu que le lundi ou via « Run workflow ». Si l'un des trois fichiers manque
+      # (premier déploiement) ou n'est plus au format du code (version), cette étape échoue et le précalcul
+      # complet prend le relais.
       - name: Réutiliser les données publiées
         id: reuse
         if: github.event_name == 'push'
         continue-on-error: true
         run: |
           mkdir -p dist/data/paris
-          url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${{ github.event.repository.name }}/data/paris/venues.json"
-          curl -fsSL --retry 3 "$url" -o dist/data/paris/venues.json
-          node -e "const d=require('./dist/data/paris/venues.json'); if(!d.venues||!d.venues.length) process.exit(1)"
+          base="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${{ github.event.repository.name }}/data/paris"
+          for f in venues.json spots.json parks.json; do
+            curl -fsSL --retry 3 "$base/$f" -o "dist/data/paris/$f"
+          done
+          npx tsx scripts/check-data.ts dist/data/paris
 
       - name: Précalculer Paris
         if: steps.reuse.outcome != 'success'

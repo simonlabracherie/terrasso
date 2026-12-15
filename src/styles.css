@@ -112,6 +112,13 @@ input:focus, select:focus { border-color: var(--ink-3); outline: none; }
 .search input { flex: 1; border: 0; background: transparent; padding: 0; min-height: 0; height: 100%; color: var(--ink); }
 .search input::placeholder { color: var(--ink-3); }
 
+/* ---------- Modes : terrasses, bancs, parcs, fontaines ---------- */
+.seg { display: flex; gap: 2px; margin-top: 10px; padding: 3px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.seg button { flex: 1; min-height: 34px; height: 34px; padding: 0 4px; border-radius: 9px; background: transparent; font-size: 14px; font-weight: 500; color: var(--ink-2); }
+.seg button:hover { background: var(--surface-2); }
+.seg button.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(60, 40, 10, 0.14); }
+.search input:disabled { opacity: 1; cursor: default; }
+
 /* ---------- Heure ---------- */
 .timecard { background: linear-gradient(135deg, #fff1c9 0%, #ffe0b8 100%); border-radius: var(--radius); padding: 12px 14px 10px; }
 .tc-top { display: flex; align-items: center; gap: 10px; }
@@ -228,6 +235,24 @@ input:focus, select:focus { border-color: var(--ink-3); outline: none; }
 .rating { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ink-2); }
 .rating svg { color: var(--sun); }
 .empty { padding: 28px 8px; text-align: center; color: var(--ink-3); }
+.result.off .name, .result.off .sub { color: var(--ink-3); }
+.result.off .badge { background: var(--surface-2); color: var(--ink-3); }
+.open-tag { font-size: 12px; font-weight: 600; color: var(--ok); }
+.open-tag.closed { color: var(--bad); }
+
+/* Fiche parc : part au soleil heure par heure, horaires */
+.hourly { display: flex; gap: 3px; align-items: flex-end; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.hourly::-webkit-scrollbar { display: none; }
+.hb { flex: 1 0 24px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.hb-pct { font-size: 10.5px; color: var(--ink-3); }
+.hb-bar { width: 100%; max-width: 22px; height: 64px; border-radius: 5px; background: var(--surface-2); display: flex; align-items: flex-end; overflow: hidden; }
+.hb-bar > span { width: 100%; background: var(--day-track); border-radius: 5px; }
+.hb-h { font-size: 11px; color: var(--ink-3); }
+.hb.on .hb-bar > span { background: var(--sun); }
+.hb.on .hb-pct, .hb.on .hb-h { color: var(--ink); font-weight: 700; }
+.hours { list-style: none; margin: 0 0 6px; padding: 0; font-size: 14px; }
+.hours li { display: flex; justify-content: space-between; padding: 3px 0; color: var(--ink-2); }
+.hours li.on { color: var(--ink); font-weight: 600; }
 .credits { margin: 18px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--ink-3); }
 
 /* ---------- Fiche ---------- */
@@ -315,7 +340,7 @@ input:focus, select:focus { border-color: var(--ink-3); outline: none; }
     transition: height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .sheet.peek { height: 184px; }
+  .sheet.peek { height: 228px; } /* recherche, modes et curseur de l'heure */
   .sheet.half { height: 50dvh; }
   .sheet.full { height: calc(100dvh - 56px); }
   .grab { display: block; height: 22px; touch-action: none; cursor: grab; flex: none; }

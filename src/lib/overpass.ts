@@ -130,6 +130,18 @@ out center tags;`;
   return (json.elements ?? []).map(toVenue).filter(Boolean) as Venue[];
 }
 
+/** Bancs OSM (amenity=bench). Réservé au précalcul serveur : jamais d'appel Overpass depuis l'app. */
+export async function fetchBenches(
+  b: BBox,
+  opts: { timeoutSec?: number; headers?: Record<string, string> } = {},
+): Promise<any[]> {
+  const q = `[out:json][timeout:${opts.timeoutSec ?? 60}];
+nwr["amenity"="bench"](${bboxStr(b)});
+out center;`;
+  const json = await runQuery(q, undefined, opts.headers);
+  return json.elements ?? [];
+}
+
 export async function fetchBuildings(
   b: BBox,
   signal?: AbortSignal,

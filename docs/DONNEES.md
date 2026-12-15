@@ -8,10 +8,37 @@ données sur GitHub Pages. Les données ne dépendent pas de la date : elles ser
 2. Ville de Paris toutes les autorisations de terrasses
 3. Rattachement   terrasse ↔ établissement ; enseignes sans établissement OSM → lieu « Autre »
 4. IGN BD TOPO    bâtiments et hauteurs mesurées autour des terrasses (cellules de 0,01°)
-5. Horizons       rectangle de chaque terrasse, 3 points le long de son axe, et pour chaque point
-                  l'angle d'obstruction par les bâtiments dans 97 directions (36° → 324°, pas de 3°)
+4. Overpass       bancs (amenity=bench)
+5. Ville de Paris fontaines à boire (Eau de Paris), espaces verts, îlots de fraîcheur (horaires, végétation)
+6. IGN BD TOPO    bâtiments et hauteurs mesurées autour de tous les points (cellules de 0,01°)
+7. Horizons       rectangle de chaque terrasse, 3 points le long de son axe, et pour chaque point
+                  l'angle d'obstruction par les bâtiments dans 97 directions (36° → 324°, pas de 3°) ;
+                  un point par banc et par fontaine ; pour les parcs, une grille de 15 m résumée en quantiles
 → dist/data/paris/venues.json (≈ 1 à 2 Mo compressé pour Paris)
+→ dist/data/paris/spots.json  bancs et fontaines (chargé à l'ouverture du mode Bancs ou Fontaines)
+→ dist/data/paris/parks.json  parcs et jardins (chargé à l'ouverture du mode Parcs)
 ```
+
+### Bancs, fontaines, parcs
+
+- **Bancs** : OpenStreetMap seulement. Le jeu Ville « mobiliers urbains : jardinières, bancs, corbeilles »
+  ne contient que les traits du plan de voirie, sans classe d'objet (`lib_classe` vide) : impossible d'y
+  isoler les bancs. Deux bancs OSM à moins d'un mètre (nœud et voie du même banc) n'en font qu'un.
+- **Fontaines** : jeu `fontaines-a-boire`, avec le type (Wallace, Arceau, pétillante…), la disponibilité et
+  le motif d'indisponibilité. Les fontaines indisponibles sont grisées dans l'app.
+- **Parcs** : jeu `espaces_verts`, type « Promenades ouvertes » (parcs, squares, jardins, promenades),
+  sans talus, murs végétalisés, jardinières, périphérique, cimetières ni bois de Boulogne et de Vincennes.
+  Les grands jardins hors du patrimoine municipal (Luxembourg, Tuileries, Jardin des Plantes, Palais-Royal,
+  Villette…) viennent du jeu `ilots-de-fraicheur-espaces-verts-frais`, qui donne aussi les horaires par jour
+  et l'indice de végétation haute, rattachés par l'identifiant `nsq_espace_vert` ou, à défaut, par
+  recouvrement. La Ville ne publie que les horaires de la période en cours : hors de cette période, l'app
+  affiche les horaires sans dire si le parc est ouvert.
+- **Soleil d'un parc** : l'emprise est échantillonnée sur une grille de 15 m (au moins 5 points, au plus 400,
+  sous-échantillonnés uniformément au-delà). Chaque point a son profil d'horizon ; chaque direction est
+  résumée par 9 quantiles (10 % … 90 %). La part du parc au soleil est lue sur la fonction de répartition
+  interpolée entre ces quantiles. Écart moyen avec le calcul exact point par point : 1,5 à 2,7 points de
+  pourcentage selon le parc (`tests/parks.test.ts`). **Les arbres ne sont pas modélisés** : l'indice de
+  végétation haute est affiché à titre indicatif.
 
 Dans l'app, pour le jour choisi : 1 calcul de la course du soleil pour toute la ville (pas de 10 min),
 puis pour chaque terrasse « au soleil » ⇔ hauteur du soleil > horizon dans sa direction. Environ 0,05 ms
@@ -47,7 +74,7 @@ l'app retombe sur le calcul complet dans le navigateur.
 ## Lancer le précalcul sur ton Mac
 
 ```bash
-npm run data:paris        # écrit public/data/paris/venues.json (ignoré par git)
+npm run data:paris        # écrit public/data/paris/{venues,spots,parks}.json (ignorés par git)
 npm run dev               # l'app utilise aussitôt ce fichier
 ```
 
@@ -64,5 +91,6 @@ parfaitement utilisables : seuls les nouveaux bars ou terrasses manquent.
 
 ## Licences des données
 
-OpenStreetMap et terrasses Ville de Paris : ODbL (attribution, partage à l'identique de la base dérivée).
+OpenStreetMap, terrasses, espaces verts, îlots de fraîcheur (Ville de Paris) et fontaines (Eau de Paris) :
+ODbL (attribution, partage à l'identique de la base dérivée).
 BD TOPO IGN : Licence Ouverte Etalab 2.0. L'attribution est affichée en bas de la liste dans l'app.
