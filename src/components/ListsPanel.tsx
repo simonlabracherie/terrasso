@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import AdminCard from "./AdminCard";
 import { DEFAULT_BUILDING_HEIGHT, isAdmin, setAdmin } from "../lib/admin";
 import { installPrompt, isIOS, isStandalone, onInstallChange, promptInstall } from "../lib/install";
 import type { SavedList, Venue } from "../lib/types";
@@ -22,6 +23,8 @@ interface Props {
   onDeleteObservation: (id: string) => void;
   sync: "local" | "connecting" | "on" | "error";
   syncError: string | null;
+  isAdmin: boolean;
+  onAdminChange: (on: boolean) => void;
 }
 
 /** « Installer l'app » : bouton quand le navigateur le permet, sinon la marche à suivre. */
@@ -180,6 +183,7 @@ export default function ListsPanel(p: Props) {
               />
             </label>
             <p className="small muted">Pour les immeubles dont OpenStreetMap ne connaît ni la hauteur ni les étages.</p>
+            <AdminCard isAdmin={p.isAdmin} syncOn={p.sync === "on"} onAdminChange={p.onAdminChange} />
           </>
         )}
         <button

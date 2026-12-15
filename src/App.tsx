@@ -22,6 +22,7 @@ import {
   backendConfigured,
   deleteObservation,
   ensureSession,
+  checkAdmin,
   fetchCommunityMenus,
   fetchCommunityPrices,
   pullFavorites,
@@ -145,6 +146,8 @@ export default function App() {
   // Backend (Supabase) : prix communautaires, favoris et observations synchronisés.
   const [sync, setSync] = useState<"local" | "connecting" | "on" | "error">(backendConfigured() ? "connecting" : "local");
   const [syncError, setSyncError] = useState<string | null>(null);
+  /** Compte administrateur reconnu par la base (table admins) : publie et valide les photos. */
+  const [isAdmin, setIsAdmin] = useState(false);
   const [community, setCommunity] = useState<Map<string, CommunityPrice>>(new Map());
   const [communityMenus, setCommunityMenus] = useState<Map<string, CommunityMenu>>(new Map());
   const loadedCells = useRef(new Set<string>());
@@ -337,6 +340,7 @@ export default function App() {
           return { ...d, favorites: [...new Set([...local, ...remote])] };
         });
         setSync("on");
+        checkAdmin().then(setIsAdmin);
       } catch (e) {
         setSync("error");
         setSyncError((e as Error).message);
@@ -1132,6 +1136,7 @@ export default function App() {
               menu={data.menus[selected.id]}
               communityMenu={communityMenus.get(selected.id)}
               syncOn={sync === "on"}
+              isAdmin={isAdmin}
               myRating={data.myRatings[selected.id]}
               google={google[selected.id]}
               googleEnabled={!!data.settings.googleApiKey}
@@ -1388,6 +1393,8 @@ export default function App() {
           }}
           sync={sync}
           syncError={syncError}
+          isAdmin={isAdmin}
+          onAdminChange={setIsAdmin}
           venues={allVenues}
           activeListId={activeListId}
           onClose={() => setPanel(false)}

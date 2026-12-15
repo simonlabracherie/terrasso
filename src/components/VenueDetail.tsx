@@ -5,6 +5,7 @@ import { googleMapsSearchUrl } from "../lib/google";
 import { fmtPrice, sunLabel } from "./format";
 import { BackIcon, ExposureIcon, HeartIcon, StarIcon } from "./Icons";
 import MenuPriceForm from "./MenuPriceForm";
+import PhotoGallery from "./PhotoGallery";
 import type { CommunityMenu, CommunityPrice } from "../lib/backend";
 import type { Observation } from "../lib/validation";
 import { OBS_LABEL } from "../lib/validation";
@@ -21,6 +22,7 @@ interface Props {
   menu?: MenuPrice;
   communityMenu?: CommunityMenu;
   syncOn: boolean;
+  isAdmin: boolean;
   myRating?: number;
   google?: GoogleRating;
   googleEnabled: boolean;
@@ -140,6 +142,8 @@ export default function VenueDetail(p: Props) {
           </ul>
         </section>
       )}
+
+      <PhotoGallery venue={v} syncOn={p.syncOn} isAdmin={p.isAdmin} />
 
       {v.kind === "restaurant" && (
         <MenuPriceForm menu={p.menu} community={p.communityMenu} syncOn={p.syncOn} onSave={p.onSetMenu} />

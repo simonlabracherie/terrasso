@@ -40,7 +40,7 @@ Vite 5, React 18, TypeScript, vitest. Carte MapLibre GL 4.7 avec les tuiles vect
 ## Architecture
 
 - `src/App.tsx` : état global, chargement des données, calcul des chronologies d'ensoleillement, filtres, tri, liste, panneau (flottant à gauche sur ordinateur, glissant en bas avec 3 hauteurs sur téléphone).
-- `src/components/` : `MapView` (carte, ombres, terrasses, épingles), `VenueDetail` (fiche), `WeatherStrip` (météo repliable), `ListsPanel` (réglages, listes Google, clé Google), `ValidationPanel` (relevés terrain), `Icons` (pictogrammes SVG).
+- `src/components/` : `MapView` (carte, ombres, terrasses, épingles), `VenueDetail` (fiche), `WeatherStrip` (météo repliable), `ListsPanel` (réglages, listes Google, clé Google), `ValidationPanel` (relevés terrain), `PhotoGallery` (photos d'un lieu, envoi, agrandissement), `AdminCard` (connexion admin, photos à valider), `Icons` (pictogrammes SVG).
 - `src/lib/sun.ts` : position du soleil (suncalc), moteur d'ombres par lancer de rayons sur les emprises extrudées (grille 50 m, œil à 1,2 m, portée 400 m), chronologies par pas de 10 min du lever au coucher.
 - `src/lib/horizon.ts` : profils d'horizon précalculés (97 azimuts de 36° à 324° par pas de 3°, un octet = angle × 2), `timelineFromHorizon`. Accord de 98,7 % avec le lancer de rayons dans les tests.
 - `src/lib/exposure.ts` : combine géométrie et météo. États `sun` (dégagé et p ≥ 0,6), `partial` (0,2 ≤ p < 0,6), `overcast` (p < 0,2), `shade` (masqué par les bâtiments), `night`. p vient de `sunshine_duration` d'Open-Meteo, remplacé en direct par le DNI quand il est disponible.
@@ -51,6 +51,8 @@ Vite 5, React 18, TypeScript, vitest. Carte MapLibre GL 4.7 avec les tuiles vect
 - `src/lib/bdtopo.ts` : hauteurs de bâtiments IGN BD TOPO (WFS `data.geopf.fr`).
 - `src/lib/weather.ts` : Open-Meteo. `src/lib/google.ts` : notes Google Places. `src/lib/backend.ts` : Supabase. `src/lib/storage.ts` : localStorage. `src/lib/takeout.ts` : import des listes Google Maps.
 - `scripts/build-paris.ts` : précalcul serveur (lieux, terrasses, bancs, fontaines, parcs, hauteurs IGN, profils d'horizon) vers `venues.json`, `spots.json` et `parks.json`. `scripts/check-data.ts` vérifie la présence et la version des trois fichiers.
+- `src/lib/photo.ts` : réduction des photos dans le navigateur (1280 px, JPEG, moins de 1 Mo, métadonnées GPS retirées).
+- `supabase/migrations/003_photos.sql` : table `photos`, table `admins`, fonction `is_admin()`, espaces de stockage `photos` (public) et `photos-pending` (privé). Les envois des utilisateurs attendent la validation de l'admin ; 5 envois par 24 h. Le droit admin vient de la base (table `admins`), jamais du mode admin local.
 - `supabase/migrations/001_init.sql` : tables `beer_prices` (limitée à une saisie par 6 h), vue `venue_prices` (médiane sur 120 jours, ramenée à 50 cl), `favorites`, `observations`, avec RLS.
 - `public/manifest.webmanifest`, `public/sw.js`, `public/icons/`, `src/lib/install.ts` : application installable (PWA). Le service worker n'est enregistré qu'en production ; il garde une copie locale des pages, des `assets/` et des `data/` pour fonctionner hors ligne. Changer le nom du cache (`terrasso-v1`) dans `sw.js` efface les anciennes copies chez tous les utilisateurs.
 - `src/lib/admin.ts` : mode admin local, qui affiche le réglage de hauteur par défaut des bâtiments (masqué et fixé à 18 m pour les autres). Activation par `?admin=1` dans l'adresse (retrait par `?admin=0`) ou 7 touches rapides sur le titre « Réglages ». Ce n'est pas une sécurité, seulement un masquage.

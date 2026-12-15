@@ -2,7 +2,8 @@
  * Mode admin local : affiche les réglages avancés (hauteur par défaut des bâtiments).
  * Il s'active sur un appareil en ouvrant le site avec ?admin=1 (retrait : ?admin=0), ou en touchant
  * 7 fois de suite le titre « Réglages » (utile dans l'app installée sur iPhone, sans barre d'adresse).
- * Ce n'est pas une protection : il masque seulement le réglage aux autres utilisateurs.
+ * Ce n'est pas une protection : il masque seulement le réglage et le formulaire de connexion admin.
+ * Le vrai droit admin (validation des photos) vient de la table admins de Supabase.
  */
 const KEY = "terrasso:admin";
 export const DEFAULT_BUILDING_HEIGHT = 18;

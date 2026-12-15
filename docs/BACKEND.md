@@ -8,7 +8,8 @@ Compter 10 minutes.
 1. **Créer le projet.** Sur supabase.com, crée un compte, puis « New project ». Choisis la région
    « West EU (Paris) » et note le mot de passe de la base (il ne sert pas à l'app).
 2. **Créer les tables.** Dans le projet : « SQL Editor » > « New query », colle tout le contenu de
-   `supabase/migrations/001_init.sql`, puis « Run ». Recommence avec `002_menu_prices.sql` (prix des menus).
+   `supabase/migrations/001_init.sql`, puis « Run ». Recommence avec `002_menu_prices.sql` (prix des menus),
+   puis `003_photos.sql` (photos des lieux).
    Les scripts sont rejouables sans risque.
 3. **Activer la connexion anonyme.** « Authentication » > « Sign In / Providers » : active
    « Allow anonymous sign-ins ». Chaque navigateur reçoit un compte invisible, sans email ni mot de passe.
@@ -27,9 +28,31 @@ Compter 10 minutes.
 | `venue_menus` (vue) | médianes 120 jours, midi et soir | tout le monde | personne |
 | `favorites` | favoris | l'utilisateur seul | l'utilisateur seul |
 | `observations` | vérifications terrain soleil/ombre | l'auteur seul | l'auteur seul |
+| `photos` | photos des lieux (`pending` ou `approved`) | publiées : tout le monde ; en attente : l'auteur et l'admin | l'auteur (5 par 24 h, en attente) ; l'admin valide et supprime |
+| `admins` | identifiants des comptes administrateurs | chacun sa ligne | personne depuis l'app |
+
+Stockage : l'espace `photos-pending` (privé) reçoit les envois, l'espace `photos` (public) les photos validées.
+1 Mo par fichier, JPEG seulement.
 
 Les règles sont appliquées par Postgres (Row Level Security), pas par l'app : une clé « anon » volée ne
 permet ni d'écrire au nom d'un autre, ni de lire ses favoris. Prix hors de 0,5 à 30 € refusés.
+
+## Devenir administrateur (photos)
+
+À faire une fois, après `003_photos.sql` :
+
+1. « Authentication » > « Users » > « Add user » > « Create new user » : ton e-mail et un mot de passe,
+   case « Auto Confirm User » cochée.
+2. Dans la liste des utilisateurs, clique sur ton compte et copie son « User UID ».
+3. « SQL Editor » :
+
+   ```sql
+   insert into public.admins (user_id) values ('colle-ici-ton-user-uid');
+   ```
+
+4. Dans l'app : touche 7 fois le titre « Réglages », puis « Connexion admin ». Une fois par appareil.
+
+Pour retirer un admin : `delete from public.admins where user_id = '…';`.
 
 ## Exporter les observations de tous les utilisateurs
 
