@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_BUILDING_HEIGHT, isAdmin, setAdmin } from "../lib/admin";
 import { installPrompt, isIOS, isStandalone, onInstallChange, promptInstall } from "../lib/install";
 import type { SavedList, Venue } from "../lib/types";
 import { VenueMatcher, parseTakeoutCSV, parseTakeoutJSON } from "../lib/takeout";
@@ -57,6 +58,18 @@ export default function ListsPanel(p: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const [key, setKey] = useState(p.data.settings.googleApiKey ?? "");
   const [copied, setCopied] = useState(false);
+  const [admin, setAdminState] = useState(isAdmin);
+  const taps = useRef({ n: 0, t: 0 });
+  // Geste caché : 7 touches rapides sur « Réglages » activent ou retirent le mode admin.
+  const onSettingsTitle = () => {
+    const now = Date.now();
+    taps.current = { n: now - taps.current.t < 600 ? taps.current.n + 1 : 1, t: now };
+    if (taps.current.n < 7) return;
+    taps.current.n = 0;
+    if (admin) p.onSettings({ defaultBuildingHeight: DEFAULT_BUILDING_HEIGHT });
+    setAdmin(!admin);
+    setAdminState(!admin);
+  };
   const matcher = useMemo(() => new VenueMatcher(p.venues), [p.venues]);
 
   const onFiles = async (files: FileList | null) => {
@@ -126,7 +139,7 @@ export default function ListsPanel(p: Props) {
 
         <InstallCard />
 
-        <h2>Réglages</h2>
+        <h2 onClick={onSettingsTitle}>Réglages{admin ? " (admin)" : ""}</h2>
         <p className="small">
           Synchronisation :{" "}
           {p.sync === "on"
@@ -153,18 +166,22 @@ export default function ListsPanel(p: Props) {
           JavaScript API ». Plafond : {DAILY_GOOGLE_LIMIT} notes par jour sur ce navigateur ({googleCallsToday()} utilisées
           aujourd'hui), soit moins que les 1 000 gratuites par mois.
         </p>
-        <label className="block">
-          Hauteur par défaut d'un bâtiment sans tag (m) : {p.data.settings.defaultBuildingHeight}
-          <input
-            type="range"
-            min={6}
-            max={30}
-            step={1}
-            value={p.data.settings.defaultBuildingHeight}
-            onChange={(e) => p.onSettings({ defaultBuildingHeight: Number(e.target.value) })}
-          />
-        </label>
-        <p className="small muted">Pour les immeubles dont OpenStreetMap ne connaît ni la hauteur ni les étages.</p>
+        {admin && (
+          <>
+            <label className="block">
+              Hauteur par défaut d'un bâtiment sans tag (m) : {p.data.settings.defaultBuildingHeight}
+              <input
+                type="range"
+                min={6}
+                max={30}
+                step={1}
+                value={p.data.settings.defaultBuildingHeight}
+                onChange={(e) => p.onSettings({ defaultBuildingHeight: Number(e.target.value) })}
+              />
+            </label>
+            <p className="small muted">Pour les immeubles dont OpenStreetMap ne connaît ni la hauteur ni les étages.</p>
+          </>
+        )}
         <button
           onClick={async () => {
             try {

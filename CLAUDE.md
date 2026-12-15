@@ -53,6 +53,7 @@ Vite 5, React 18, TypeScript, vitest. Carte MapLibre GL 4.7 avec les tuiles vect
 - `scripts/build-paris.ts` : précalcul serveur (lieux, terrasses, bancs, fontaines, parcs, hauteurs IGN, profils d'horizon) vers `venues.json`, `spots.json` et `parks.json`. `scripts/check-data.ts` vérifie la présence et la version des trois fichiers.
 - `supabase/migrations/001_init.sql` : tables `beer_prices` (limitée à une saisie par 6 h), vue `venue_prices` (médiane sur 120 jours, ramenée à 50 cl), `favorites`, `observations`, avec RLS.
 - `public/manifest.webmanifest`, `public/sw.js`, `public/icons/`, `src/lib/install.ts` : application installable (PWA). Le service worker n'est enregistré qu'en production ; il garde une copie locale des pages, des `assets/` et des `data/` pour fonctionner hors ligne. Changer le nom du cache (`terrasso-v1`) dans `sw.js` efface les anciennes copies chez tous les utilisateurs.
+- `src/lib/admin.ts` : mode admin local, qui affiche le réglage de hauteur par défaut des bâtiments (masqué et fixé à 18 m pour les autres). Activation par `?admin=1` dans l'adresse (retrait par `?admin=0`) ou 7 touches rapides sur le titre « Réglages ». Ce n'est pas une sécurité, seulement un masquage.
 - `docs/` : `ARCHITECTURE.md`, `DONNEES.md`, `BACKEND.md`, `validation.R` (matrice de confusion des relevés terrain).
 
 Le soleil se calcule dans le navigateur pour n'importe quelle date. Seule la géométrie est précalculée.

@@ -1,5 +1,6 @@
 import type { BeerPrice, MenuPrice, SavedList } from "./types";
 import type { Observation } from "./validation";
+import { DEFAULT_BUILDING_HEIGHT, isAdmin } from "./admin";
 
 /**
  * Persistance locale (MVP). Le schéma est volontairement plat pour migrer tel quel vers
@@ -29,7 +30,7 @@ export const emptyUserData = (): UserData => ({
   myRatings: {},
   lists: [],
   observations: [],
-  settings: { defaultBuildingHeight: 18 },
+  settings: { defaultBuildingHeight: DEFAULT_BUILDING_HEIGHT },
 });
 
 export function loadUserData(): UserData {
@@ -38,7 +39,10 @@ export function loadUserData(): UserData {
     if (!raw) return emptyUserData();
     const parsed = JSON.parse(raw);
     const base = emptyUserData();
-    return { ...base, ...parsed, settings: { ...base.settings, ...(parsed.settings ?? {}) } };
+    const settings = { ...base.settings, ...(parsed.settings ?? {}) };
+    // Hors mode admin, la hauteur par défaut reste fixe, même si une ancienne valeur traîne.
+    if (!isAdmin()) settings.defaultBuildingHeight = DEFAULT_BUILDING_HEIGHT;
+    return { ...base, ...parsed, settings };
   } catch {
     return emptyUserData();
   }
