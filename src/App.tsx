@@ -14,6 +14,7 @@ import { PARIS_BOUNDS, fetchParisTerraces, matchTerraces } from "./lib/parisTerr
 import { exposureInfo, sunProbability, sunScore } from "./lib/exposure";
 import { DATASET_VERSION, base64ToBytes, samplesFromRing, type VenuesFile } from "./lib/dataset";
 import { sunSteps, timelineFromHorizon } from "./lib/horizon";
+import { dayLabel, dayStretches, midnightPct, offsetOf, timeAtOffset, trackGradient, WINDOW_MIN } from "./lib/timeWindow";
 import { fetchBdTopo, inFrance } from "./lib/bdtopo";
 import type { Observation } from "./lib/validation";
 import {
@@ -158,12 +159,29 @@ export default function App() {
 
   const [live, setLive] = useState(true);
   const [time, setTime] = useState(() => new Date());
+  /** Heure réelle, rafraîchie chaque minute : début de la fenêtre du curseur (maintenant à + 24 h). */
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    if (!live) return;
-    setTime(new Date());
-    const id = setInterval(() => setTime(new Date()), 60_000);
+    const id = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(id);
-  }, [live]);
+  }, []);
+  useEffect(() => {
+    // En direct, l'heure suit l'horloge ; une heure choisie qui devient passée repasse en direct.
+    if (live) setTime(now);
+    else if (time < now) setLive(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, now]);
+  /** Choix d'une heure : bornée à la fenêtre ; maintenant ou avant, on repasse en direct. */
+  const pickTime = (t: Date | null) => {
+    const n = new Date();
+    if (!t || t <= n) {
+      setNow(n);
+      setLive(true);
+      return;
+    }
+    setLive(false);
+    setTime(new Date(Math.min(t.getTime(), n.getTime() + WINDOW_MIN * 60_000)));
+  };
 
   const [weather, setWeather] = useState<Weather | null>(null);
   const weatherCenter = useRef<{ lat: number; lng: number } | null>(null);
@@ -860,21 +878,7 @@ export default function App() {
   /* ---------- Curseur temporel ---------- */
   const center = view?.center ?? { lat: 48.8566, lng: 2.3522 };
   const st = sunTimes(time, center.lat, center.lng);
-  const dayStart = new Date(time);
-  dayStart.setHours(0, 0, 0, 0);
-  const minutesOfDay = Math.round((time.getTime() - dayStart.getTime()) / 60_000);
-  const setMinutes = (m: number) => {
-    setLive(false);
-    setTime(new Date(dayStart.getTime() + m * 60_000));
-  };
-  const setDay = (s: string) => {
-    const [y, mo, d] = s.split("-").map(Number);
-    if (!y) return;
-    const t = new Date(time);
-    t.setFullYear(y, mo - 1, d);
-    setLive(false);
-    setTime(t);
-  };
+  const sliderOffset = live ? 0 : offsetOf(now, time);
 
   const activeList = data.lists.find((l) => l.id === activeListId) ?? null;
   const externalPins = activeList ? (listMatches.unmatched.get(activeList.id) ?? []).filter((it) => it.lat != null) : [];
@@ -1019,8 +1023,9 @@ export default function App() {
       </>
     );
 
-  const sunPct = (d: Date) => Math.max(0, Math.min(100, ((d.getTime() - dayStart.getTime()) / 864e5) * 100));
-  const track = `linear-gradient(90deg, var(--night-track) 0%, var(--night-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunrise)}%, var(--day-track) ${sunPct(st.sunset)}%, var(--night-track) ${sunPct(st.sunset)}%)`;
+  // Piste : jour et nuit sur les 24 h à venir, avec un trait à minuit.
+  const mid = midnightPct(now);
+  const track = `linear-gradient(90deg, transparent calc(${mid}% - 1px), var(--ink-3) calc(${mid}% - 1px), var(--ink-3) calc(${mid}% + 1px), transparent calc(${mid}% + 1px)), ${trackGradient(dayStretches(now, (d) => sunTimes(d, center.lat, center.lng)))}`;
   const isDay = time >= st.sunrise && time < st.sunset; // pictogramme du curseur : soleil ou lune
   const fmtHM = (d: Date) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
@@ -1071,19 +1076,21 @@ export default function App() {
         <div className="body" ref={bodyRef}>
           <section className="timecard" aria-label="Heure">
             <div className="tc-top">
-              <input className="date" type="date" value={localDateStr(time)} onChange={(e) => setDay(e.target.value)} aria-label="Jour" />
+              <span className="date" aria-label="Jour">
+                {dayLabel(now, time)} · {time.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}
+              </span>
               <strong className="clock">{fmtHM(time)}</strong>
-              <button className={live ? "now on" : "now"} onClick={() => setLive(true)}>Maintenant</button>
+              <button className={live ? "now on" : "now"} onClick={() => pickTime(null)}>Maintenant</button>
             </div>
             <input
               className={isDay ? "slider day" : "slider night"}
               type="range"
               min={0}
-              max={1439}
-              step={15}
-              value={minutesOfDay}
+              max={WINDOW_MIN}
+              step={1}
+              value={sliderOffset}
               style={{ background: track }}
-              onChange={(e) => setMinutes(Number(e.target.value))}
+              onChange={(e) => pickTime(timeAtOffset(now, Number(e.target.value)))}
               aria-label="Heure"
             />
             <div className="tc-foot">
@@ -1098,10 +1105,7 @@ export default function App() {
             weather={weather}
             time={time}
             live={live}
-            onPick={(d) => {
-              setLive(false);
-              setTime(d);
-            }}
+            onPick={pickTime}
           />
 
           {mode === "terraces" && (loading || status) && (
