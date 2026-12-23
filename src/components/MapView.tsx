@@ -5,6 +5,7 @@ import type { Building, Kind, SavedListItem, SunInfo, Venue } from "../lib/types
 import type { BBox } from "../lib/overpass";
 import type { Polygon } from "../lib/parks";
 import type { SpotKind } from "../lib/spots";
+import { drawSunlit, imageCorners, type Sunlit } from "../lib/sunlit";
 
 export interface MapMove {
   bbox: BBox;
@@ -18,7 +19,8 @@ interface Props {
   favorites: Set<string>;
   inList: Set<string>;
   selectedId: string | null;
-  shadows: [number, number][][];
+  /** Zones au sol éclairées par le soleil (null : couche masquée). */
+  sunlit: Sunlit | null;
   terraces: { ring: [number, number][]; state: string }[];
   externalPins: SavedListItem[];
   cloudy: boolean;
@@ -30,7 +32,7 @@ interface Props {
   onSelect: (id: string) => void;
   onRotate: (bearing: number) => void;
   /** Bancs ou fontaines du mode courant (vide en mode Terrasses). */
-  outdoorSpots: { id: string; kind: SpotKind; lat: number; lng: number; state: string; off: boolean }[];
+  outdoorSpots: { id: string; kind: MapSpotKind; lat: number; lng: number; state: string; off: boolean }[];
   /** Emprises des parcs du mode Parcs, couleur selon la part au soleil. */
   outdoorParks: { id: string; polygons: Polygon[]; color: string }[];
   outdoorSelected: string | null;
@@ -64,6 +66,7 @@ export function poiId(name: string, lat: number, lng: number) {
 }
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+const BLANK_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 /** Couleurs d'état, identiques à l'interface ; « off » = fontaine indisponible. */
 const STATE_FILL: Record<string, [string, string]> = {
@@ -74,17 +77,22 @@ const STATE_FILL: Record<string, [string, string]> = {
   night: ["#1f2547", "#cfd5e2"],
   unknown: ["#a9b8cc", "#ffffff"],
   off: ["#c9c4bb", "#ffffff"],
+  // Toilettes : ouvertes ou fermées à l'heure choisie.
+  open: ["#2f8f83", "#ffffff"],
+  closed: ["#c9c4bb", "#ffffff"],
 };
-const GLYPH: Record<SpotKind, string> = {
+type MapSpotKind = SpotKind | "toilet";
+const GLYPH: Record<MapSpotKind, string> = {
   bench: "M4 10h16M4 14h16M6 14v5M18 14v5M6 10V6M18 10V6M5 6h14",
   fountain: "M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z",
+  toilet: "M6 3h5v8H6zM4 11h16a8 8 0 0 1-8 7v3H8v-3.5A7 7 0 0 1 4 11Z",
 };
 
 /** Pictogrammes des bancs et fontaines : pastille de la couleur d'état, glyphe au trait, bord blanc. */
 function addSpotImages(m: maplibregl.Map) {
   const px = 2; // haute densité
   const size = 30 * px;
-  for (const kind of Object.keys(GLYPH) as SpotKind[])
+  for (const kind of Object.keys(GLYPH) as MapSpotKind[])
     for (const [state, [fill, ink]] of Object.entries(STATE_FILL)) {
       const c = document.createElement("canvas");
       c.width = c.height = size;
@@ -130,6 +138,7 @@ export default function MapView(p: Props) {
   const map = useRef<maplibregl.Map | null>(null);
   const ready = useRef(false);
   const [isReady, setReady] = useState(false);
+  const sunlitUrl = useRef<string | null>(null);
   const vectorSource = useRef<string | null>(null);
   const lastSig = useRef("");
   const cb = useRef(p);
@@ -242,7 +251,8 @@ export default function MapView(p: Props) {
       }
   
 
-      m.addSource("shadows", { type: "geojson", data: EMPTY });
+      // Image transparente de départ : la vraie image arrive avec les premières zones au soleil.
+      m.addSource("sunlit", { type: "image", url: BLANK_PNG, coordinates: imageCorners({ south: 48.85, west: 2.34, north: 48.86, east: 2.35 }) });
       if (vectorSource.current) {
         // Empreintes au sol (2D). Indispensable aussi pour que les tuiles décodent la couche « building ».
         m.addLayer(
@@ -256,14 +266,14 @@ export default function MapView(p: Props) {
           },
         );
       }
-      // Ombres portées au sol : au-dessus de tout le fond de carte (routes, bâtiments du style),
-      // juste sous nos emprises de bâtiments, pour qu'elles se lisent sur la chaussée et les trottoirs.
+      // Rayons du soleil au sol : au-dessus du fond de carte (routes, bâtiments du style),
+      // juste sous nos emprises de bâtiments, pour qu'ils se lisent sur la chaussée et les trottoirs.
       m.addLayer(
-        { id: "shadows", type: "fill", source: "shadows", paint: { "fill-color": "#3a3f8f", "fill-opacity": 0.22 } },
+        { id: "sunlit", type: "raster", source: "sunlit", paint: { "raster-opacity": 0.36, "raster-fade-duration": 0 } },
         m.getLayer("buildings-flat") ? "buildings-flat" : undefined,
       );
       m.addSource("parks", { type: "geojson", data: EMPTY });
-      m.addLayer({ id: "parks-fill", type: "fill", source: "parks", paint: { "fill-color": ["get", "color"], "fill-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.6, 17, 0.4, 19, 0.25] } }, "shadows");
+      m.addLayer({ id: "parks-fill", type: "fill", source: "parks", paint: { "fill-color": ["get", "color"], "fill-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.6, 17, 0.4, 19, 0.25] } }, "sunlit");
       m.addLayer(
         {
           id: "parks-line",
@@ -271,7 +281,7 @@ export default function MapView(p: Props) {
           source: "parks",
           paint: { "line-color": ["case", ["get", "sel"], "#1d1a16", "#ffffff"], "line-width": ["case", ["get", "sel"], 2.5, 1.2] },
         },
-        "shadows",
+        "sunlit",
       );
       m.addSource("terraces", { type: "geojson", data: EMPTY });
       m.addLayer({
@@ -401,16 +411,26 @@ export default function MapView(p: Props) {
 
   useEffect(() => {
     if (!ready.current) return;
-    const src = map.current?.getSource("shadows") as GeoJSONSource | undefined;
-    src?.setData({
-      type: "FeatureCollection",
-      features: p.shadows.map((ring) => ({
-        type: "Feature",
-        properties: {},
-        geometry: { type: "Polygon", coordinates: [[...ring.map(([la, ln]) => [ln, la]), [ring[0][1], ring[0][0]]]] },
-      })),
+    const m = map.current;
+    const src = m?.getSource("sunlit") as maplibregl.ImageSource | undefined;
+    if (!m || !src) return;
+    const s = p.sunlit;
+    m.setLayoutProperty("sunlit", "visibility", s && s.sunUp ? "visible" : "none");
+    if (!s || !s.sunUp) return;
+    const canvas = document.createElement("canvas");
+    drawSunlit(canvas, s);
+    let cancelled = false;
+    canvas.toBlob((blob) => {
+      if (cancelled || !blob) return;
+      const url = URL.createObjectURL(blob);
+      src.updateImage({ url, coordinates: imageCorners(s.box) });
+      if (sunlitUrl.current) URL.revokeObjectURL(sunlitUrl.current);
+      sunlitUrl.current = url;
     });
-  }, [p.shadows, isReady]);
+    return () => {
+      cancelled = true;
+    };
+  }, [p.sunlit, isReady]);
 
   useEffect(() => {
     if (!ready.current) return;

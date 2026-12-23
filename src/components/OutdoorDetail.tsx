@@ -2,6 +2,7 @@ import type { Park } from "../lib/outdoor";
 import { hourlyShares } from "../lib/outdoor";
 import { fmtDayHours, hoursApply, isOpenAt } from "../lib/parks";
 import { fountainLabel, type Spot } from "../lib/spots";
+import { fmtToiletHours, toiletOpenAt, type Toilet } from "../lib/toilets";
 import type { Timeline } from "../lib/sun";
 import type { SunInfo } from "../lib/types";
 import { parkLabel, sunLabel } from "./format";
@@ -153,6 +154,43 @@ export function ParkDetail({ park, sun, timeline, time, onClose }: { park: Park;
           Ouvrir dans Google Maps
         </a>
         <a href={osmUrl(park.lat, park.lng)} target="_blank" rel="noreferrer">
+          Voir sur OSM
+        </a>
+      </section>
+    </div>
+  );
+}
+
+export function ToiletDetail({ toilet: t, time, onClose }: { toilet: Toilet; time: Date; onClose: () => void }) {
+  const open = toiletOpenAt(t, time);
+  return (
+    <div className="detail">
+      <Head title={t.type} sub={t.address} onClose={onClose} />
+      <section>
+        <h3>Accès</h3>
+        <p className={t.inService ? "small" : "error"}>
+          {!t.inService ? "Hors service selon la Ville de Paris" : open == null ? "Ouverture non précisée" : open ? "Ouvert à l'heure choisie" : "Fermé à l'heure choisie"}
+        </p>
+        <ul className="hours">
+          <li>
+            <span>Horaires</span>
+            <span>{fmtToiletHours(t.hours)}</span>
+          </li>
+          <li>
+            <span>Accès PMR</span>
+            <span>{t.pmr ? "Oui" : "Non"}</span>
+          </li>
+          <li>
+            <span>Table à langer</span>
+            <span>{t.baby ? "Oui" : "Non"}</span>
+          </li>
+        </ul>
+      </section>
+      <section className="links">
+        <a href={mapsUrl(t.lat, t.lng)} target="_blank" rel="noreferrer">
+          Ouvrir dans Google Maps
+        </a>
+        <a href={osmUrl(t.lat, t.lng)} target="_blank" rel="noreferrer">
           Voir sur OSM
         </a>
       </section>

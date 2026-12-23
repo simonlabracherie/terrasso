@@ -6,7 +6,8 @@ import ListsPanel from "./components/ListsPanel";
 import { fmtPrice, sunLabel } from "./components/format";
 import { CompassIcon, ExposureIcon, GearIcon, HeartIcon, LocateIcon, SearchIcon, StarIcon, SunIcon } from "./components/Icons";
 import { BBox, KIND_LABEL, expandBBox } from "./lib/overpass";
-import { ShadowEngine, Timeline, computeTimeline, infoFromTimeline, sunTimes } from "./lib/sun";
+import { ShadowEngine, Timeline, computeTimeline, infoFromTimeline, sunPosition, sunTimes } from "./lib/sun";
+import type { Sunlit } from "./lib/sunlit";
 import { Weather, conditionsAt, fetchWeather, terraceVerdict } from "./lib/weather";
 import { cachedRating, fetchGoogleRating } from "./lib/google";
 import { VenueMatcher } from "./lib/takeout";
@@ -48,7 +49,8 @@ import {
   type SpotsData,
 } from "./lib/outdoor";
 import OutdoorList from "./components/OutdoorList";
-import { ParkDetail, SpotDetail } from "./components/OutdoorDetail";
+import { ParkDetail, SpotDetail, ToiletDetail } from "./components/OutdoorDetail";
+import { loadToilets, toiletOpenAt, type Toilet } from "./lib/toilets";
 import { FOUNTAIN_GROUP_LABEL, FOUNTAIN_GROUPS, fountainGroup, type FountainGroup } from "./lib/spots";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Terrace, TerraceShape, Venue } from "./lib/types";
@@ -622,10 +624,15 @@ export default function App() {
     const id = setTimeout(() => setShadowTime(time), 150);
     return () => clearTimeout(id);
   }, [time]);
-  const shadows = useMemo(() => {
-    if (!engine || !view || !showShadows || view.zoom < SHADOW_MIN_ZOOM) return [];
+  // Rayons du soleil : la zone affichée moins les ombres portées (dessinées en négatif par MapView).
+  const sunlit = useMemo<Sunlit | null>(() => {
+    if (!engine || !view || !showShadows || view.zoom < SHADOW_MIN_ZOOM) return null;
     const b = expandBBox(view.bbox, 60);
-    return engine.shadowPolygons(shadowTime, (bd) => inBBox({ lat: bd.ring[0][0], lng: bd.ring[0][1] }, b));
+    const sunUp = sunPosition(shadowTime, view.center.lat, view.center.lng).altitude > 0;
+    // Les ombres viennent aussi des immeubles un peu hors champ.
+    const src = expandBBox(b, 150);
+    const shadows = sunUp ? engine.shadowPolygons(shadowTime, (bd) => inBBox({ lat: bd.ring[0][0], lng: bd.ring[0][1] }, src)) : [];
+    return { box: b, shadows, sunUp };
   }, [engine, view, showShadows, shadowTime]);
 
   const wx = conditionsAt(weather, time, live);
@@ -655,6 +662,20 @@ export default function App() {
         .then((d) => (setSpotsData(d), done()))
         .catch(() => (done(), setOutdoorStatus("Bancs et fontaines indisponibles pour l'instant.")));
   }, [mode, parksData, spotsData]);
+
+  // Toilettes : open data de la Ville, chargées à l'ouverture du mode WC.
+  const [toilets, setToilets] = useState<Toilet[] | null>(null);
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const [onlyPmr, setOnlyPmr] = useState(false);
+  useEffect(() => {
+    if (mode !== "toilets" || toilets || outdoorLoading.current.has("toilets")) return;
+    outdoorLoading.current.add("toilets");
+    setOutdoorStatus("Chargement des toilettes…");
+    loadToilets()
+      .then((t) => (setToilets(t), setOutdoorStatus("")))
+      .catch(() => setOutdoorStatus("Toilettes indisponibles pour l'instant."))
+      .finally(() => outdoorLoading.current.delete("toilets"));
+  }, [mode, toilets]);
 
   const pickMode = (m: Mode) => {
     setMode(m);
@@ -733,10 +754,30 @@ export default function App() {
     return { spots, parks };
   }, [viewSpots, viewParks, parksData, mode, outdoorSun, onlySun, fountainGroups, q, view]);
 
+  /** Toilettes de la zone affichée (ou de tout Paris en recherche), triées par distance. */
+  const toiletsSorted = useMemo(() => {
+    if (mode !== "toilets" || !toilets || !view) return [];
+    const c = view.center;
+    const needle = q.trim().toLowerCase();
+    const b = expandBBox(view.bbox, 50);
+    return toilets
+      .filter((t) => (needle ? t.address.toLowerCase().includes(needle) : inBBox(t, b)))
+      .filter((t) => !onlyOpen || toiletOpenAt(t, time) === true)
+      .filter((t) => !onlyPmr || t.pmr)
+      .map((t) => ({ t, d: distanceM(c.lat, c.lng, t.lat, t.lng) }))
+      .sort((a, b2) => Number(!a.t.inService) - Number(!b2.t.inService) || a.d - b2.d)
+      .map((x) => x.t);
+  }, [mode, toilets, view, q, onlyOpen, onlyPmr, time]);
+
   // Données de la carte, mémorisées : la carte ne se redessine que si elles changent.
   const mapSpots = useMemo(
     () =>
-      outdoorSorted.spots.map((x) => ({
+      mode === "toilets"
+        ? toiletsSorted.map((t) => {
+            const open = toiletOpenAt(t, time);
+            return { id: t.id, kind: "toilet" as const, lat: t.lat, lng: t.lng, state: open === false ? "closed" : "open", off: !t.inService };
+          })
+        : outdoorSorted.spots.map((x) => ({
         id: x.id,
         kind: x.kind,
         lat: x.lat,
@@ -744,7 +785,7 @@ export default function App() {
         state: outdoorSun.get(x.id)?.exposure ?? outdoorSun.get(x.id)?.state ?? "unknown",
         off: x.fountain?.available === false,
       })),
-    [outdoorSorted, outdoorSun],
+    [mode, toiletsSorted, time, outdoorSorted, outdoorSun],
   );
   const mapParks = useMemo(
     () => outdoorSorted.parks.map((k) => ({ id: k.id, polygons: k.polygons, color: parkColor(outdoorSun.get(k.id)) })),
@@ -752,6 +793,7 @@ export default function App() {
   );
 
   const selectedSpot = outdoorSel && spotsData ? spotsData.spots.find((x) => x.id === outdoorSel) ?? null : null;
+  const selectedToilet = mode === "toilets" && outdoorSel && toilets ? toilets.find((t) => t.id === outdoorSel) ?? null : null;
   const selectedPark = outdoorSel && parksData ? parksData.parks.find((k) => k.id === outdoorSel) ?? null : null;
 
   /* ---------- Filtres et tri ---------- */
@@ -931,12 +973,14 @@ export default function App() {
     if (lat != null && lng != null) setFlyTo({ lat, lng, nonce: Date.now() });
     setSheet((x) => (x === "peek" ? "half" : x));
   };
-  const outdoorCount = mode === "parks" ? outdoorSorted.parks.length : outdoorSorted.spots.length;
+  const outdoorCount = mode === "parks" ? outdoorSorted.parks.length : mode === "toilets" ? toiletsSorted.length : outdoorSorted.spots.length;
   const outdoorNoun =
-    mode === "parks" ? (outdoorCount > 1 ? "parcs et jardins" : "parc ou jardin") : mode === "benches" ? (outdoorCount > 1 ? "bancs" : "banc") : outdoorCount > 1 ? "fontaines" : "fontaine";
-  const outdoorReady = mode === "parks" ? !!parksData : !!spotsData;
+    mode === "toilets" ? (outdoorCount > 1 ? "toilettes" : "toilette") : mode === "parks" ? (outdoorCount > 1 ? "parcs et jardins" : "parc ou jardin") : mode === "benches" ? (outdoorCount > 1 ? "bancs" : "banc") : outdoorCount > 1 ? "fontaines" : "fontaine";
+  const outdoorReady = mode === "parks" ? !!parksData : mode === "toilets" ? !!toilets : !!spotsData;
   const outdoorPanel =
-    mode === "terraces" ? null : selectedPark ? (
+    mode === "terraces" ? null : selectedToilet ? (
+      <ToiletDetail key={selectedToilet.id} toilet={selectedToilet} time={time} onClose={() => setOutdoorSel(null)} />
+    ) : selectedPark ? (
       <ParkDetail
         key={selectedPark.id}
         park={selectedPark}
@@ -955,11 +999,22 @@ export default function App() {
     ) : (
       <>
         <div className="filters" role="toolbar" aria-label="Filtres">
-          <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
-            <SunIcon size={15} /> {mode === "parks" ? "Au soleil (≥ 50 %)" : "Au soleil"}
-          </button>
+          {mode === "toilets" ? (
+            <>
+              <button className={onlyOpen ? "chip on" : "chip"} onClick={() => setOnlyOpen((x) => !x)} aria-pressed={onlyOpen}>
+                Ouvert {live ? "maintenant" : `à ${time.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`}
+              </button>
+              <button className={onlyPmr ? "chip on" : "chip"} onClick={() => setOnlyPmr((x) => !x)} aria-pressed={onlyPmr}>
+                Accès PMR
+              </button>
+            </>
+          ) : (
+            <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
+              <SunIcon size={15} /> {mode === "parks" ? "Au soleil (≥ 50 %)" : "Au soleil"}
+            </button>
+          )}
           <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)} aria-pressed={showShadows}>
-            Ombres
+            Rayons
           </button>
         </div>
         {mode === "fountains" && (
@@ -982,7 +1037,7 @@ export default function App() {
             ))}
           </div>
         )}
-        {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les ombres des immeubles.</p>}
+        {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les rayons du soleil au sol.</p>}
         {outdoorReady && (
           <div className="count">
             <strong>{outdoorCount}</strong> {outdoorNoun}
@@ -992,6 +1047,7 @@ export default function App() {
           {outdoorReady && (
             <OutdoorList
               mode={mode}
+              toilets={toiletsSorted}
               spots={outdoorSorted.spots}
               parks={outdoorSorted.parks}
               sun={outdoorSun}
@@ -1004,7 +1060,9 @@ export default function App() {
             <li className="empty">
               {view && view.zoom < MIN_ZOOM_LOAD
                 ? "Zoome sur un quartier."
-                : onlySun
+                : mode === "toilets"
+                  ? "Aucune toilette publique dans cette zone avec ces filtres."
+                  : onlySun
                   ? `Aucun ${mode === "parks" ? "parc" : mode === "benches" ? "banc" : "point d'eau"} au soleil dans cette zone.`
                   : mode === "parks"
                     ? "Aucun parc ni jardin public dans cette zone."
@@ -1015,10 +1073,12 @@ export default function App() {
           )}
         </ul>
         <p className="credits">
-          {mode === "parks"
+          {mode === "toilets"
+            ? "Horaires et accessibilité : Ville de Paris, open data. "
+            : mode === "parks"
             ? "Part au soleil calculée sur une grille de 15 m, ombres des bâtiments seulement (pas des arbres). Horaires et végétation : Ville de Paris. "
             : "Ombres des bâtiments seulement (pas des arbres). "}
-          Données © {mode === "benches" ? "OpenStreetMap" : mode === "fountains" ? "Eau de Paris" : "Ville de Paris"} (ODbL), IGN (Licence Ouverte), Open-Meteo.
+          Données © {mode === "benches" ? "OpenStreetMap" : mode === "fountains" ? "Eau de Paris" : "Ville de Paris"} (ODbL){mode === "toilets" ? "." : ", IGN (Licence Ouverte), Open-Meteo."}
         </p>
       </>
     );
@@ -1055,7 +1115,7 @@ export default function App() {
             <input
               type="search"
               placeholder={
-                mode === "parks" ? "Rechercher un parc, un square…" : mode === "fountains" ? "Rechercher une rue, un lieu…" : mode === "benches" ? "Bancs de la zone affichée" : "Rechercher un bar, une cuisine…"
+                mode === "parks" ? "Rechercher un parc, un square…" : mode === "fountains" || mode === "toilets" ? "Rechercher une rue, un lieu…" : mode === "benches" ? "Bancs de la zone affichée" : "Rechercher un bar, une cuisine…"
               }
               disabled={mode === "benches"}
               value={mode === "benches" ? "" : q}
@@ -1076,8 +1136,8 @@ export default function App() {
         <div className="body" ref={bodyRef}>
           <section className="timecard" aria-label="Heure">
             <div className="tc-top">
-              <span className="date" aria-label="Jour">
-                {dayLabel(now, time)} · {time.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}
+              <span className="date" title={time.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}>
+                {dayLabel(now, time)}
               </span>
               <strong className="clock">{fmtHM(time)}</strong>
               <button className={live ? "now on" : "now"} onClick={() => pickTime(null)}>Maintenant</button>
@@ -1209,7 +1269,7 @@ export default function App() {
                   €
                 </label>
                 <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)} aria-pressed={showShadows}>
-                  Ombres
+                  Rayons
                 </button>
                 {data.lists.length > 0 && (
                   <label className={activeListId ? "chip select on" : "chip select"}>
@@ -1241,7 +1301,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les ombres des immeubles.</p>}
+              {showShadows && view && view.zoom < SHADOW_MIN_ZOOM && <p className="hint">Zoome pour afficher les rayons du soleil au sol.</p>}
               {sort === "rating" && data.settings.googleApiKey && (
                 <button className="btn ghost wide" disabled={bulk} onClick={fetchGoogleBulk}>
                   {bulk ? "Récupération…" : "Notes Google des 10 premiers"}
@@ -1365,7 +1425,7 @@ export default function App() {
           favorites={favorites}
           inList={listMatches.anyList}
           selectedId={selectedId}
-          shadows={shadows}
+          sunlit={sunlit}
           terraces={mode === "terraces" ? terraceShapes : []}
           externalPins={mode === "terraces" ? externalPins : []}
           outdoorSpots={mapSpots}

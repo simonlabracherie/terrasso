@@ -1,6 +1,6 @@
 # Terrasso
 
-Application web qui montre les bars et restaurants parisiens avec terrasse, et si chaque terrasse est au soleil à une heure donnée. Trois autres modes montrent les bancs, les parcs et jardins publics et les fontaines à boire au soleil (ombres des bâtiments seulement, pas des arbres). Fonctions annexes : favoris, import de listes Google Maps, prix de la pinte saisis par les utilisateurs, notes Google, tri par soleil, prix, note ou distance.
+Application web qui montre les bars et restaurants parisiens avec terrasse, et si chaque terrasse est au soleil à une heure donnée. Trois autres modes montrent les bancs, les parcs et jardins publics et les fontaines à boire au soleil (ombres des bâtiments seulement, pas des arbres). Un mode « WC » liste les toilettes publiques (ouvertes ou non, accès PMR). Fonctions annexes : favoris, import de listes Google Maps, prix de la pinte saisis par les utilisateurs, notes Google, tri par soleil, prix, note ou distance.
 
 Site publié : https://simonlabracherie.github.io/terrasso/ (dépôt public `simonlabracherie/terrasso`, branche `master`).
 
@@ -51,6 +51,9 @@ Vite 5, React 18, TypeScript, vitest. Carte MapLibre GL 4.7 avec les tuiles vect
 - `src/lib/bdtopo.ts` : hauteurs de bâtiments IGN BD TOPO (WFS `data.geopf.fr`).
 - `src/lib/weather.ts` : Open-Meteo. `src/lib/google.ts` : notes Google Places. `src/lib/backend.ts` : Supabase. `src/lib/storage.ts` : localStorage. `src/lib/takeout.ts` : import des listes Google Maps.
 - `scripts/build-paris.ts` : précalcul serveur (lieux, terrasses, bancs, fontaines, parcs, hauteurs IGN, profils d'horizon) vers `venues.json`, `spots.json` et `parks.json`. `scripts/check-data.ts` vérifie la présence et la version des trois fichiers.
+- `src/lib/toilets.ts` : toilettes publiques (open data Ville de Paris, jeu `sanisettesparis`), chargées directement depuis l'API de la Ville à l'ouverture du mode WC, sans précalcul ni soleil ; horaires lus pour le filtre « Ouvert ».
+- `src/lib/sunlit.ts` : couche « Rayons » de la carte, zones au sol éclairées = zone affichée moins les ombres portées, dessinées sur un canvas (ombres gommées une à une) puis posées comme image MapLibre sous les emprises de bâtiments.
+- `src/lib/timeWindow.ts` : fenêtre du curseur de l'heure, de maintenant à + 24 h (pas de retour dans le passé, passage au lendemain après minuit), calée au quart d'heure.
 - `src/lib/photo.ts` : réduction des photos dans le navigateur (1280 px, JPEG, moins de 1 Mo, métadonnées GPS retirées).
 - `supabase/migrations/003_photos.sql` : table `photos`, table `admins`, fonction `is_admin()`, espaces de stockage `photos` (public) et `photos-pending` (privé). Les envois des utilisateurs attendent la validation de l'admin ; 5 envois par 24 h. Le droit admin vient de la base (table `admins`), jamais du mode admin local.
 - `supabase/migrations/001_init.sql` : tables `beer_prices` (limitée à une saisie par 6 h), vue `venue_prices` (médiane sur 120 jours, ramenée à 50 cl), `favorites`, `observations`, avec RLS.

@@ -5,10 +5,12 @@ import type { SunInfo } from "../lib/types";
 import { distanceM } from "../lib/geo";
 import { fmtDistance, parkLabel, sunLabel } from "./format";
 import { DropIcon, ExposureIcon } from "./Icons";
+import { fmtToiletHours, toiletOpenAt, type Toilet } from "../lib/toilets";
 
 interface Props {
   mode: Exclude<Mode, "terraces">;
   spots: Spot[];
+  toilets: Toilet[];
   parks: Park[];
   sun: Map<string, SunInfo>;
   center: { lat: number; lng: number } | null;
@@ -21,6 +23,31 @@ const stateOf = (s?: SunInfo) => s?.exposure ?? s?.state ?? "unknown";
 /** Liste des bancs, fontaines ou parcs, déjà triée par App. */
 export default function OutdoorList(p: Props) {
   const dist = (lat: number, lng: number) => (p.center ? fmtDistance(distanceM(p.center.lat, p.center.lng, lat, lng)) : "");
+  if (p.mode === "toilets")
+    return (
+      <>
+        {p.toilets.slice(0, 200).map((t) => {
+          const open = toiletOpenAt(t, p.time);
+          return (
+            <li key={t.id}>
+              <button className={t.inService ? "result" : "result off"} onClick={() => p.onPick(t.id, t.lat, t.lng)}>
+                <span className={`badge ${open === false ? "unknown" : "wc"}`}>WC</span>
+                <span className="mid">
+                  <span className="name">{t.address || t.type}</span>
+                  <span className="sub">
+                    {t.inService ? `${t.type} · ${fmtToiletHours(t.hours)}${t.pmr ? " · PMR" : ""}` : `${t.type} · hors service`}
+                  </span>
+                </span>
+                <span className="right">
+                  {t.inService && open != null && <span className={open ? "open-tag" : "open-tag closed"}>{open ? "Ouvert" : "Fermé"}</span>}
+                  <span className="dist">{dist(t.lat, t.lng)}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </>
+    );
   if (p.mode === "parks")
     return (
       <>

@@ -225,6 +225,7 @@ input:focus, select:focus { border-color: var(--ink-3); outline: none; }
 .badge.overcast { background: var(--overcast); color: #4a5d78; }
 .badge.shade { background: var(--shade); color: #fff; }
 .badge.night { background: var(--night); color: #cfd5e2; }
+.badge.wc { background: #2f8f83; color: #fff; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
 .mid { display: flex; flex-direction: column; gap: 2px; }
 .name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fav-mark { color: var(--fav); margin-left: 5px; vertical-align: -1px; }

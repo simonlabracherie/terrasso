@@ -7,13 +7,14 @@ import type { SunInfo } from "./types";
 import type { BBox } from "./overpass";
 
 /** Modes d'affichage : un seul à la fois sur la carte et dans la liste. */
-export type Mode = "terraces" | "benches" | "parks" | "fountains";
+export type Mode = "terraces" | "benches" | "parks" | "fountains" | "toilets";
 
 export const MODE_LABEL: Record<Mode, string> = {
   terraces: "Terrasses",
   benches: "Bancs",
   parks: "Parcs",
   fountains: "Fontaines",
+  toilets: "WC",
 };
 
 /* ---------- chargement à la demande ---------- */
