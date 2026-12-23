@@ -11,6 +11,8 @@ interface Props {
   mode: Exclude<Mode, "terraces">;
   spots: Spot[];
   toilets: Toilet[];
+  /** Texte qui remplace la ligne « soleil » (mode coucher de soleil). */
+  note?: (id: string) => string | undefined;
   parks: Park[];
   sun: Map<string, SunInfo>;
   center: { lat: number; lng: number } | null;
@@ -62,7 +64,7 @@ export default function OutdoorList(p: Props) {
                 </span>
                 <span className="mid">
                   <span className="name">{k.name}</span>
-                  <span className="sub">{parkLabel(s)}</span>
+                  <span className="sub">{p.note?.(k.id) ?? parkLabel(s)}</span>
                 </span>
                 <span className="right">
                   {open != null && <span className={open ? "open-tag" : "open-tag closed"}>{open ? "Ouvert" : "Fermé"}</span>}
@@ -87,7 +89,7 @@ export default function OutdoorList(p: Props) {
               </span>
               <span className="mid">
                 <span className="name">{x.fountain ? fountainLabel(x.fountain.type) : "Banc"}</span>
-                <span className="sub">{off ? `Indisponible${x.fountain!.reason ? ` · ${x.fountain!.reason.toLowerCase()}` : ""}` : s ? sunLabel(s) : "Calcul du soleil…"}</span>
+                <span className="sub">{!off && p.note?.(x.id) ? p.note(x.id) : off ? `Indisponible${x.fountain!.reason ? ` · ${x.fountain!.reason.toLowerCase()}` : ""}` : s ? sunLabel(s) : "Calcul du soleil…"}</span>
               </span>
               <span className="right">
                 <span className="dist">{dist(x.lat, x.lng)}</span>

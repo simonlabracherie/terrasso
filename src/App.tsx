@@ -51,6 +51,10 @@ import {
 import OutdoorList from "./components/OutdoorList";
 import { ParkDetail, SpotDetail, ToiletDetail } from "./components/OutdoorDetail";
 import { loadToilets, toiletOpenAt, type Toilet } from "./lib/toilets";
+import { goldenHour, lastSun, seesSunset, sunsetNote } from "./lib/sunset";
+
+/** Parc « au coucher du soleil » : au moins un quart de sa surface encore au soleil. */
+const PARK_SUNSET_SHARE = 0.25;
 import { FOUNTAIN_GROUP_LABEL, FOUNTAIN_GROUPS, fountainGroup, type FountainGroup } from "./lib/spots";
 import { UserData, loadUserData, saveUserData } from "./lib/storage";
 import type { Building, GoogleRating, Kind, SavedListItem, SortKey, SunInfo, Terrace, TerraceShape, Venue } from "./lib/types";
@@ -192,6 +196,8 @@ export default function App() {
   const [sort, setSort] = useState<SortKey>("sun");
   const [kinds, setKinds] = useState<Set<Kind>>(new Set<Kind>(["bar"]));
   const [onlySun, setOnlySun] = useState(false);
+  /** « Coucher de soleil » : lieux au soleil jusqu'au coucher, du dernier rayon au premier. */
+  const [sunsetOnly, setSunsetOnly] = useState(false);
   const [fountainGroups, setFountainGroups] = useState<Set<FountainGroup>>(new Set(FOUNTAIN_GROUPS));
   const [onlyFav, setOnlyFav] = useState(false);
   const onlyTerrace = false; // le tri par terrasse est désormais appliqué à la source (hasTerrace)
@@ -698,6 +704,8 @@ export default function App() {
     return tl;
   };
 
+  const spotById = useMemo(() => new Map((spotsData?.spots ?? []).map((x) => [x.id, x])), [spotsData]);
+  const parkById = useMemo(() => new Map((parksData?.parks ?? []).map((k) => [k.id, k])), [parksData]);
   const viewSpots = useMemo(() => {
     if (!spotsData || !view || (mode !== "benches" && mode !== "fountains")) return [];
     const kind = mode === "benches" ? "bench" : "fountain";
@@ -732,27 +740,34 @@ export default function App() {
     const dist = (x: { lat: number; lng: number }) => distanceM(c.lat, c.lng, x.lat, x.lng);
     const needle = q.trim().toLowerCase();
     const spots = viewSpots
+      .filter((x) => !sunsetOnly || (x.fountain?.available !== false && seesSunset(spotTl(x))))
       .filter((x) => !onlySun || (isSunny(outdoorSun.get(x.id)) && x.fountain?.available !== false))
       .filter((x) => !x.fountain || fountainGroups.has(fountainGroup(x.fountain.type)))
       .filter((x) => !needle || (x.fountain?.place ?? "").toLowerCase().includes(needle))
       .sort(
         (a, b) =>
           Number(a.fountain?.available === false) - Number(b.fountain?.available === false) ||
-          rankOf(outdoorSun.get(a.id)) - rankOf(outdoorSun.get(b.id)) ||
+          (sunsetOnly ? (lastSun(spotTl(b)) ?? 0) - (lastSun(spotTl(a)) ?? 0) : rankOf(outdoorSun.get(a.id)) - rankOf(outdoorSun.get(b.id))) ||
           dist(a) - dist(b),
       );
     // Recherche d'un parc par son nom : dans tout Paris, pas seulement la zone affichée.
     const parkBase = needle && parksData && mode === "parks" ? parksData.parks : viewParks;
     const parks = parkBase
+      .filter((k) => !sunsetOnly || seesSunset(parkTl(k), PARK_SUNSET_SHARE))
       .filter((k) => !onlySun || isSunny(outdoorSun.get(k.id), true))
       .filter((k) => !needle || k.name.toLowerCase().includes(needle))
       .sort((a, b) => {
         const sa = outdoorSun.get(a.id), sb = outdoorSun.get(b.id);
+        if (sunsetOnly) {
+          const d = (lastSun(parkTl(b), PARK_SUNSET_SHARE) ?? 0) - (lastSun(parkTl(a), PARK_SUNSET_SHARE) ?? 0);
+          if (d) return d;
+        }
         // Parcs : au moins la moitié au soleil d'abord, puis la plus grande part, puis le plus proche.
         return rankOf(sa) - rankOf(sb) || (sb?.sunShare ?? 0) - (sa?.sunShare ?? 0) || dist(a) - dist(b);
       });
     return { spots, parks };
-  }, [viewSpots, viewParks, parksData, mode, outdoorSun, onlySun, fountainGroups, q, view]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewSpots, viewParks, parksData, mode, outdoorSun, onlySun, sunsetOnly, fountainGroups, q, view]);
 
   /** Toilettes de la zone affichée (ou de tout Paris en recherche), triées par distance. */
   const toiletsSorted = useMemo(() => {
@@ -813,13 +828,18 @@ export default function App() {
       if (listIds && !listIds.has(v.id)) return false;
       if (onlyTerrace && v.outdoorSeating !== true && !terracesByVenue.has(v.id)) return false;
       if (onlySun && !["sun", "partial"].includes(sun.get(v.id)?.exposure ?? "")) return false;
+      if (sunsetOnly) {
+        const tl = timelineFor(v.id);
+        if (!tl || !seesSunset(tl)) return false;
+      }
       if (Number.isFinite(mp)) {
         const pr = priceOf(v.id);
         if (!pr || pr.value > mp) return false;
       }
       return true;
     });
-  }, [allVenues, viewVenues, kinds, q, onlyFav, onlyTerrace, onlySun, maxPrice, activeListId, listMatches, favorites, sun, priceOf, terracesByVenue]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allVenues, viewVenues, kinds, q, onlyFav, onlyTerrace, onlySun, sunsetOnly, maxPrice, activeListId, listMatches, favorites, sun, priceOf, terracesByVenue]);
 
   const sorted = useMemo(() => {
     const c = view?.center ?? { lat: 48.8566, lng: 2.3522 };
@@ -856,9 +876,17 @@ export default function App() {
       distance: (a, b) => dist(a) - dist(b),
       name: (a, b) => a.name.localeCompare(b.name, "fr"),
     };
+    if (sunsetOnly) {
+      // Coucher de soleil : le dernier rayon le plus tardif d'abord.
+      const last = (v: Venue) => {
+        const tl = timelineFor(v.id);
+        return tl ? lastSun(tl) ?? 0 : 0;
+      };
+      return arr.sort((a, b) => last(b) - last(a) || dist(a) - dist(b));
+    }
     return arr.sort(cmp[sort]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtered, sort, sun, priceOf, data.myRatings, google, view]);
+  }, [filtered, sort, sunsetOnly, sun, priceOf, data.myRatings, google, view]);
 
   /* ---------- Actions utilisateur ---------- */
   const update = (f: (d: UserData) => UserData) => setData((d) => f(d));
@@ -920,6 +948,21 @@ export default function App() {
   /* ---------- Curseur temporel ---------- */
   const center = view?.center ?? { lat: 48.8566, lng: 2.3522 };
   const st = sunTimes(time, center.lat, center.lng);
+  /** Bouton « Coucher de soleil » : filtre et place l'heure 30 min avant le coucher. */
+  const toggleSunset = () => {
+    if (sunsetOnly) return setSunsetOnly(false);
+    setSunsetOnly(true);
+    const n = new Date();
+    const tomorrow = new Date(n.getTime() + 864e5);
+    const g = goldenHour(n, sunTimes(n, center.lat, center.lng).sunset, sunTimes(tomorrow, center.lat, center.lng).sunset);
+    if (g) pickTime(g);
+    else pickTime(null);
+  };
+  const sunsetChip = (
+    <button className={sunsetOnly ? "chip on" : "chip"} onClick={toggleSunset} aria-pressed={sunsetOnly}>
+      Coucher de soleil
+    </button>
+  );
   const sliderOffset = live ? 0 : offsetOf(now, time);
 
   const activeList = data.lists.find((l) => l.id === activeListId) ?? null;
@@ -1009,9 +1052,12 @@ export default function App() {
               </button>
             </>
           ) : (
-            <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
-              <SunIcon size={15} /> {mode === "parks" ? "Au soleil (≥ 50 %)" : "Au soleil"}
-            </button>
+            <>
+              <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
+                <SunIcon size={15} /> {mode === "parks" ? "Au soleil (≥ 50 %)" : "Au soleil"}
+              </button>
+              {sunsetChip}
+            </>
           )}
           <button className={showShadows ? "chip on" : "chip"} onClick={() => setShowShadows((x) => !x)} aria-pressed={showShadows}>
             Rayons
@@ -1048,6 +1094,12 @@ export default function App() {
             <OutdoorList
               mode={mode}
               toilets={toiletsSorted}
+              note={sunsetOnly ? (id) => {
+                const sp = spotById.get(id);
+                if (sp) return sunsetNote(spotTl(sp), 0, st.sunset);
+                const pk = parkById.get(id);
+                return pk ? sunsetNote(parkTl(pk), PARK_SUNSET_SHARE, st.sunset) : undefined;
+              } : undefined}
               spots={outdoorSorted.spots}
               parks={outdoorSorted.parks}
               sun={outdoorSun}
@@ -1260,6 +1312,7 @@ export default function App() {
                 <button className={onlySun ? "chip on" : "chip"} onClick={() => setOnlySun((x) => !x)} aria-pressed={onlySun}>
                   <SunIcon size={15} /> Au soleil
                 </button>
+                {sunsetChip}
                 <button className={onlyFav ? "chip on" : "chip"} onClick={() => setOnlyFav((x) => !x)} aria-pressed={onlyFav}>
                   <HeartIcon size={15} filled={onlyFav} /> Favoris{data.favorites.length ? ` ${data.favorites.length}` : ""}
                 </button>
@@ -1338,7 +1391,7 @@ export default function App() {
                             {v.name}
                             {favorites.has(v.id) && <HeartIcon size={13} filled className="fav-mark" />}
                           </span>
-                          <span className="sub">{s ? sunLabel(s) : KIND_LABEL[v.kind]}</span>
+                          <span className="sub">{sunsetOnly ? sunsetNote(timelineFor(v.id), 0, st.sunset) ?? KIND_LABEL[v.kind] : s ? sunLabel(s) : KIND_LABEL[v.kind]}</span>
                         </span>
                         <span className="right">
                           {menu ? (
